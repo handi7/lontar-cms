@@ -4026,6 +4026,7 @@ async function assertJoinConstraintAndBatching(
   const constrainedAuthor = await constrainedLocal.findByID('join_authors', {
     id: authorIds[0]!,
     depth: 1,
+    overrideAccess: false,
   })
   const constrainedBooks = constrainedAuthor?.books as {
     docs: Array<Record<string, unknown>>
