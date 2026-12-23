@@ -277,10 +277,10 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #507 `fields: implement the point field` (done)
   - [x] #508 `fields: hasMany for text and number` (done)
   - [x] #509 `fields: tabs, row and collapsible layout fields in core` (done)
-  - [ ] #510 `admin: render tabs, row and collapsible layout fields`
-  - [ ] #511 `fields: polymorphic relationships in core and both adapters`
-  - [ ] #512 `admin: polymorphic relationship picker`
-  - [ ] #513 `fields: implement the join field in core and both adapters`
+  - [x] #510 `admin: render tabs, row and collapsible layout fields` (done)
+  - [x] #511 `fields: polymorphic relationships in core and both adapters` (done)
+  - [x] #512 `admin: polymorphic relationship picker` (done)
+  - [x] #513 `fields: implement the join field in core and both adapters` (done)
   - [ ] #514 `admin: show join fields on the edit form`
   - [ ] #515 `cli: types and data-preserving migrations for the M13 fields`
   - [ ] #516 `examples/next-blog: content model demo with e2e`
