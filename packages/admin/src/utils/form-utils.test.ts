@@ -1184,4 +1184,49 @@ describe('form-utils', () => {
       })
     })
   })
+
+  describe('join fields (#514)', () => {
+    const joinFields: ClientField[] = [
+      { name: 'name', label: 'Name', type: 'text', required: true },
+      {
+        name: 'posts',
+        label: 'Posts',
+        type: 'join',
+        required: false,
+        collection: 'posts',
+        on: 'author',
+        limit: 10,
+      },
+      {
+        name: 'more',
+        label: 'More',
+        type: 'collapsible',
+        required: false,
+        fields: [
+          {
+            name: 'pages',
+            label: 'Pages',
+            type: 'join',
+            required: false,
+            collection: 'pages',
+            on: 'by',
+            limit: 5,
+          },
+        ],
+      },
+    ]
+    const joined = { docs: [], totalDocs: 2 }
+    const doc = { id: 1, name: 'Ada', posts: joined, pages: joined }
+
+    it('keeps joins out of the form values, so the form validates', () => {
+      const values = formatDocForForm(joinFields, doc)
+      expect(values).toEqual({ id: 1, name: 'Ada' })
+      const schema = clientFieldsToZod(buildFormValidationFields(joinFields))
+      expect(schema.safeParse(values).success).toBe(true)
+    })
+
+    it('never submits a join, whatever the form holds', () => {
+      expect(formatDocForSubmit(joinFields, doc)).toEqual({ name: 'Ada' })
+    })
+  })
 })

@@ -154,6 +154,11 @@ function renderScalarHasManyCell(val: unknown, field: ClientField): React.ReactN
   return null
 }
 
+function renderJoinCell(val: unknown): string {
+  const total = (val as { totalDocs?: unknown } | null)?.totalDocs
+  return typeof total === 'number' ? String(total) : ''
+}
+
 function renderFieldCell(val: unknown, field: ClientField): React.ReactNode {
   const hasManyCell = renderScalarHasManyCell(val, field)
   if (hasManyCell !== null) return hasManyCell
@@ -168,6 +173,8 @@ function renderFieldCell(val: unknown, field: ClientField): React.ReactNode {
       return renderDateCell(val)
     case 'point':
       return renderPointCell(val)
+    case 'join':
+      return renderJoinCell(val)
     case 'upload':
       return renderUploadCell(val)
     default:
@@ -338,7 +345,7 @@ function buildColumns(
         }
         return row[key]
       },
-      enableSorting: true,
+      enableSorting: field?.type !== 'join',
       cell: ({ getValue, row }) => (
         <DataCellRenderer
           val={getValue()}

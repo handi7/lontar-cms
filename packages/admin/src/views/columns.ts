@@ -8,7 +8,7 @@ const SYSTEM_KEYS = new Set(['id', '_status', 'createdAt', 'updatedAt'])
 
 // A table cell cannot show these in a useful way, so the picker does not offer them. A collection
 // can still list one in `admin.defaultColumns`.
-const UNPICKABLE_TYPES = new Set(['group', 'array', 'blocks', 'richText'])
+const UNPICKABLE_TYPES = new Set(['group', 'array', 'blocks', 'richText', 'join'])
 
 export function getColumnLabel(key: string, collection: ClientCollection): string {
   if (key === 'id') return 'ID'
@@ -49,7 +49,13 @@ function configuredColumnKeys(collection: ClientCollection): string[] {
   const keys =
     collection.admin.defaultColumns.length > 0
       ? [...collection.admin.defaultColumns]
-      : ['id', ...flattenClientFields(collection.fields).map((f) => f.name), 'createdAt']
+      : [
+          'id',
+          ...flattenClientFields(collection.fields)
+            .filter((f) => f.type !== 'join')
+            .map((f) => f.name),
+          'createdAt',
+        ]
 
   if (collection.versions?.drafts && !keys.includes('_status')) {
     const createdAtIndex = keys.indexOf('createdAt')

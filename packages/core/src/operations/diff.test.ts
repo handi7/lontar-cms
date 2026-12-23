@@ -11,6 +11,20 @@ import {
 } from './diff'
 
 describe('diffSnapshots', () => {
+  it('leaves join fields out of the comparison (#514)', () => {
+    const col = collection({
+      slug: 'authors',
+      fields: { name: f.text(), posts: f.join({ collection: 'posts', on: 'author' }) },
+    })
+    const result = diffSnapshots(
+      col,
+      { id: 1, name: 'Ada', posts: { docs: [], totalDocs: 1 } },
+      { id: 1, name: 'Ada', posts: { docs: [], totalDocs: 2 } },
+    )
+    expect(result.hasChanges).toBe(false)
+    expect(result.fields).not.toHaveProperty('posts')
+  })
+
   it('diffs primitive fields (added, removed, modified, unchanged)', () => {
     const col = collection({
       slug: 'articles',

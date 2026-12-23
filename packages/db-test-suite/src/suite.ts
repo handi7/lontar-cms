@@ -3869,6 +3869,7 @@ export function registerAdapterConformanceSuite(
           Number(b2.id),
           Number(b3.id),
         )
+        await assertListFiltersMatchJoins(local, Number(author1.id))
         await assertJoinConstraintAndBatching(config, adapter, local, [
           Number(author1.id),
           Number(author2.id),
@@ -4007,6 +4008,30 @@ async function assertJoinDepthAndTargets(
   }
   expect(a1Poly.totalDocs).toBe(1)
   expect(a1Poly.docs[0]?.id).toBe(b1Id)
+}
+
+// The admin pages through a join with these filters on the list endpoint (#514), so they have to
+// select the same documents the join does.
+async function assertListFiltersMatchJoins(
+  local: ReturnType<typeof createLontarClient>,
+  authorId: number,
+) {
+  const author = await local.findByID('join_authors', {
+    id: authorId,
+    depth: 0,
+    overrideAccess: true,
+  })
+  const filters: Record<string, Where> = {
+    books: { author: { equals: authorId } },
+    featuredBooks: { and: [{ author: { equals: authorId } }, { featured: { equals: true } }] },
+    coAuthoredBooks: { coAuthors: { equals: authorId } },
+    publishedBooks: { publisher: { relationTo: 'join_authors', value: authorId } },
+  }
+  for (const [joinName, where] of Object.entries(filters)) {
+    const listed = await local.find('join_books', { where, overrideAccess: true })
+    const joined = author?.[joinName] as { totalDocs: number }
+    expect(listed.totalDocs, joinName).toBe(joined.totalDocs)
+  }
 }
 
 async function assertJoinConstraintAndBatching(

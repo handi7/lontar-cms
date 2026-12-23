@@ -346,7 +346,10 @@ describe('Layout fields (tabs, row, collapsible) (#510)', () => {
 
       const badge = screen.getByTestId('tab-error-badge-mainTabs-tab-1')
       expect(badge.textContent).toBe('2')
-      expect(scrollSpy).toHaveBeenCalled()
+      // The scroll runs in an effect after the tab switch is committed, so it can land later.
+      await waitFor(() => {
+        expect(scrollSpy).toHaveBeenCalled()
+      })
     })
 
     it('hides tabs whose fields are all unreadable', () => {

@@ -166,7 +166,10 @@ export function formatDocForForm(
     delete formatted[sysField]
   }
   for (const f of flattenClientFields(fields)) {
-    if (f.name in formatted) {
+    // A join is a view of other documents, not a value of this one (ADR 0033).
+    if (f.type === 'join') {
+      delete formatted[f.name]
+    } else if (f.name in formatted) {
       formatted[f.name] = formatFieldForForm(f, formatted[f.name])
     }
   }
@@ -234,7 +237,9 @@ export function formatDocForSubmit(
     delete formatted[sysField]
   }
   for (const f of flatFields) {
-    if (f.name in formatted) {
+    if (f.type === 'join') {
+      delete formatted[f.name] // the server rejects any value for it
+    } else if (f.name in formatted) {
       formatted[f.name] = formatFieldValueForSubmit(f, formatted[f.name])
     }
   }

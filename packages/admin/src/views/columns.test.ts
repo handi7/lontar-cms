@@ -34,6 +34,19 @@ describe('column selection (#461)', () => {
     ])
   })
 
+  it('offers a join only when the config lists it (#514)', () => {
+    const join = { name: 'comments', type: 'join', collection: 'comments', on: 'post', limit: 10 }
+    const fields = [...posts.fields, join] as ClientCollection['fields']
+    const withDefaults = (defaultColumns: string[]) => ({
+      ...posts,
+      fields,
+      admin: { ...posts.admin, defaultColumns },
+    })
+    expect(selectableColumnKeys(withDefaults(['title']))).not.toContain('comments')
+    expect(defaultColumnKeys(withDefaults([]))).not.toContain('comments')
+    expect(selectableColumnKeys(withDefaults(['title', 'comments']))).toContain('comments')
+  })
+
   it('leaves out fields the user cannot read', () => {
     const keys = selectableColumnKeys(posts, { views: { read: false } as never })
     expect(keys).not.toContain('views')
