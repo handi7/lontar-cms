@@ -281,7 +281,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #511 `fields: polymorphic relationships in core and both adapters` (done)
   - [x] #512 `admin: polymorphic relationship picker` (done)
   - [x] #513 `fields: implement the join field in core and both adapters` (done)
-  - [ ] #514 `admin: show join fields on the edit form`
+  - [x] #514 `admin: show join fields on the edit form` (done)
   - [ ] #515 `cli: types and data-preserving migrations for the M13 fields`
   - [ ] #516 `examples/next-blog: content model demo with e2e`
 

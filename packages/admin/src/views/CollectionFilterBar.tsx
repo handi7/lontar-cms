@@ -58,6 +58,8 @@ export function collectFilterFields(
 ): FilterFieldOption[] {
   const options: FilterFieldOption[] = []
   for (const field of flattenClientFields(fields)) {
+    // The server rejects a filter on a join: it has no column to filter on.
+    if (field.type === 'join') continue
     const perm = fieldPermissions?.[field.name]
     if (perm?.read === false) continue
 

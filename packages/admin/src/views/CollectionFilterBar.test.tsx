@@ -34,6 +34,24 @@ describe('collectFilterFields', () => {
   })
 })
 
+describe('collectFilterFields with a join (#514)', () => {
+  it('leaves joins out, since the server rejects a filter on one', () => {
+    const fields = collectFilterFields([
+      ...testCollection.fields,
+      {
+        name: 'links',
+        label: 'Links',
+        type: 'join',
+        required: false,
+        collection: 'links',
+        on: 'page',
+        limit: 10,
+      },
+    ])
+    expect(fields.map((f) => f.name)).not.toContain('links')
+  })
+})
+
 describe('CollectionFilterBar', () => {
   afterEach(cleanup)
 

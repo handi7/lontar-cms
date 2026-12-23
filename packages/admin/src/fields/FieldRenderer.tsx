@@ -25,6 +25,7 @@ import {
   type ClientEmailField,
   type ClientField,
   type ClientGroupField,
+  type ClientJoinField,
   type ClientJsonField,
   type ClientNumberField,
   type ClientPointField,
@@ -67,6 +68,7 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group'
 import { CodeEditor } from '../components/CodeEditor'
 import { DateTimePicker } from './DateTimePicker'
 import { RichTextEditor } from './RichTextEditor'
+import { JoinFieldPanel } from './JoinFieldPanel'
 import { RelationshipPicker } from './RelationshipPicker'
 import { UploadPicker } from './UploadPicker'
 import { CustomFieldInput } from './CustomFieldInput'
@@ -2372,6 +2374,11 @@ function renderLayoutField(props: FieldRendererProps, fullName: string) {
   return null
 }
 
+/** A join with `admin.component` is drawn by that component instead of the built-in panel. */
+function isJoinPanelField(field: ClientField): field is ClientJoinField {
+  return field.type === 'join' && !field.component
+}
+
 function UnconditionalFieldRenderer(props: FieldRendererProps) {
   const {
     field,
@@ -2391,9 +2398,12 @@ function UnconditionalFieldRenderer(props: FieldRendererProps) {
   } = props
   const fullName = pathPrefix ? `${pathPrefix}.${field.name}` : field.name
 
-  const layoutElement = isClientLayoutField(field) ? renderLayoutField(props, fullName) : null
   if (isClientLayoutField(field)) {
-    return layoutElement
+    return renderLayoutField(props, fullName)
+  }
+
+  if (isJoinPanelField(field)) {
+    return <JoinFieldPanel field={field} />
   }
 
   if (field.type === 'group') {

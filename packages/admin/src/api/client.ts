@@ -226,9 +226,20 @@ export interface FetchCollectionDocsOptions {
   limit?: number
   sort?: string
   where?: Where
+  /** `json` keeps `null` and value types, which the default bracket form loses. */
+  whereFormat?: 'brackets' | 'json'
   draft?: boolean
   locale?: string
   fallbackLocale?: string | false
+}
+
+function setWhereParam(params: URLSearchParams, options: FetchCollectionDocsOptions): void {
+  if (!options.where) return
+  if (options.whereFormat === 'json') {
+    params.set('where', JSON.stringify(options.where))
+  } else {
+    serializeQueryParam(params, 'where', options.where)
+  }
 }
 
 export async function fetchCollectionDocs(
@@ -246,7 +257,7 @@ export async function fetchCollectionDocs(
   if (options.fallbackLocale !== undefined) {
     params.set('fallbackLocale', String(options.fallbackLocale))
   }
-  if (options.where) serializeQueryParam(params, 'where', options.where)
+  setWhereParam(params, options)
 
   const query = params.toString() ? `?${params.toString()}` : ''
   const res = await fetch(`${base}/${slug}${query}`, { credentials: 'include' })

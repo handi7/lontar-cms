@@ -119,7 +119,7 @@ f.join({
 #### Virtual, Read-Only Semantics
 
 - **No database column**: A `join` field produces zero SQL columns or tables.
-- **Ignored on writes**: Payloads sent to `create` or `update` with a `join` field key are silently stripped/ignored.
+- **Rejected on writes**: A `create` or `update` payload that sets a `join` field fails validation (`400` over REST, `ValidationError` in the Local API), so a caller that expects the write to change the relation finds out. The relation is changed on the target document.
 - **Excluded from version history and webhook diffs**:
   - `_versions.snapshot` does **not** store joined documents. Storing joined collections inside version snapshots would cause massive data duplication and snapshot bloat.
   - Webhooks emit mutations of the document itself; joins are dynamic views and not part of the document's stored change payload.
@@ -269,3 +269,4 @@ Tracked in [#500](https://github.com/handi7/lontar-cms/issues/500):
    - Cycle termination by `depth`.
 5. **#514**: Admin edit form rendering for join fields:
    - Read-only list display of joined items with links to target edit screens.
+   - Pages come from the target collection's list endpoint, filtered by the `on` field and the join's `where`, so the join response needs no page parameter. That endpoint refuses a filter on a field the user cannot read, in which case the panel shows an error rather than an unfiltered list.

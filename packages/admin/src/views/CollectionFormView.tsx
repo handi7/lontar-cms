@@ -22,6 +22,7 @@ import {
   type FieldPermission,
 } from '@lontar/core/client'
 import { DocumentFormProvider } from '../context/DocumentFormContext'
+import { DocumentRefProvider } from '../context/DocumentRefContext'
 import { useAdmin, useCollection } from '../context/AdminContext'
 import { usePermissions, useDocumentPermissions } from '../context/PermissionsContext'
 import {
@@ -838,6 +839,7 @@ function resolveSubmitLabel(
 
 interface CollectionEditorSplitLayoutProps {
   collection: ClientCollection
+  id?: string
   mode: 'create' | 'edit'
   hasPreview: boolean
   preview: ReturnType<typeof usePreviewState>
@@ -914,23 +916,29 @@ function CollectionEditorSplitLayout(props: CollectionEditorSplitLayoutProps) {
           }}
           className="lt:flex lt:flex-col lt:@3xl:flex-row lt:gap-8 lt:items-start"
         >
-          <FormFields
-            collection={props.collection}
-            mode={props.mode}
-            control={props.control}
-            register={props.register}
-            setValue={props.setValue}
-            watch={props.watch}
-            errors={props.errors}
-            selectedFile={props.selectedFile}
-            onFileChange={props.onFileChange}
-            fileError={props.fileError}
-            doc={props.doc}
-            permissions={props.fieldPermissions}
-            readOnlyDoc={props.readOnlyDoc}
-            fallbackDoc={props.fallbackDoc}
-            hasLocalization={props.hasLocalization}
-          />
+          <DocumentRefProvider
+            collection={props.collection.slug}
+            id={props.mode === 'edit' ? props.id : undefined}
+            draft={props.hasDrafts}
+          >
+            <FormFields
+              collection={props.collection}
+              mode={props.mode}
+              control={props.control}
+              register={props.register}
+              setValue={props.setValue}
+              watch={props.watch}
+              errors={props.errors}
+              selectedFile={props.selectedFile}
+              onFileChange={props.onFileChange}
+              fileError={props.fileError}
+              doc={props.doc}
+              permissions={props.fieldPermissions}
+              readOnlyDoc={props.readOnlyDoc}
+              fallbackDoc={props.fallbackDoc}
+              hasLocalization={props.hasLocalization}
+            />
+          </DocumentRefProvider>
 
           <DocumentSidebar
             mode={props.mode}
@@ -1531,6 +1539,7 @@ function CollectionEditor({ collection, mode, id }: CollectionEditorProps) {
 
       <CollectionEditorSplitLayout
         collection={collection}
+        id={id}
         mode={mode}
         hasPreview={hasPreview}
         preview={preview}

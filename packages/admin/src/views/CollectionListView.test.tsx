@@ -230,6 +230,48 @@ describe('CollectionListView permissions (#341)', () => {
     expect(screen.queryByText('Classified')).toBeNull()
   })
 
+  it('shows the count for a join column and does not offer to sort by it (#514)', async () => {
+    vi.mocked(client.fetchPermissions).mockResolvedValue({
+      collections: { articles: mockCollectionPerm() },
+      globals: {},
+    })
+    vi.mocked(client.fetchCollectionDocs).mockResolvedValue({
+      docs: [{ id: 1, title: 'Article 1', comments: { docs: [], totalDocs: 42 } }],
+      totalDocs: 1,
+      limit: 10,
+      page: 1,
+      totalPages: 1,
+      hasNextPage: false,
+      hasPrevPage: false,
+    })
+
+    renderWithProviders({
+      collections: [
+        {
+          ...mockArticlesCollection,
+          admin: { ...mockArticlesCollection.admin, defaultColumns: ['title', 'comments'] },
+          fields: [
+            ...mockArticlesCollection.fields,
+            {
+              name: 'comments',
+              label: 'Comments',
+              type: 'join',
+              required: false,
+              collection: 'comments',
+              on: 'article',
+              limit: 10,
+            },
+          ],
+        },
+      ],
+    })
+
+    expect(await screen.findByRole('cell', { name: '42' })).toBeTruthy()
+    // Sortable headers carry the ⇅ marker.
+    expect(screen.getByRole('columnheader', { name: /Title/ }).textContent).toContain('⇅')
+    expect(screen.getByRole('columnheader', { name: /Comments/ }).textContent).toBe('Comments')
+  })
+
   it('renders NotFoundView when user cannot read collection', async () => {
     vi.mocked(client.fetchPermissions).mockResolvedValue({
       collections: {
