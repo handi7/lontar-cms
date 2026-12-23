@@ -180,6 +180,11 @@ export interface LontarCollections {}
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface LontarCollectionsAll {}
 
+// Target for module augmentation from generated types (lontar generate:types). Lists only the
+// collections whose input differs from the document, which today means those with join fields.
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface LontarCollectionsInput {}
+
 // Target for module augmentation from generated types (lontar generate:types)
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface LontarGlobals {}
@@ -209,6 +214,25 @@ export type LontarFallbackLocale = LontarLocaleExtension extends { locale: infer
     ? L | false
     : string | false
   : string | false
+
+/** The data `create` and `update` accept for a collection: the document without its join fields. */
+export type CollectionInput<K extends keyof LontarCollections> =
+  K extends keyof LontarCollectionsInput ? LontarCollectionsInput[K] : LontarCollections[K]
+
+type JoinFieldNames<K> = K extends keyof LontarCollectionsInput
+  ? K extends keyof LontarCollections
+    ? Exclude<keyof LontarCollections[K], keyof LontarCollectionsInput[K]>
+    : never
+  : never
+
+/**
+ * Rejects join fields in write data. The `DocumentData` overloads accept any key, so leaving the
+ * joins out of `CollectionInput` is not enough on its own. A join that shares its name with an
+ * option (`user`, `locale`) is let through at the top level, where the two can't be told apart.
+ */
+type WithoutJoins<K> = {
+  [N in Exclude<JoinFieldNames<K>, keyof LocalUpdateOptions>]?: never
+} & { data?: { [N in JoinFieldNames<K>]?: never } }
 
 export type ResolvedCollectionDoc<K extends keyof LontarCollections, O> = O extends {
   locale: 'all'
@@ -258,16 +282,16 @@ export interface LontarClient {
 
   create<K extends keyof LontarCollections, O extends LocalCreateOptions = LocalCreateOptions>(
     collectionSlug: K,
-    dataOrOptions: Partial<LontarCollections[K]> | O,
+    dataOrOptions: (Partial<CollectionInput<K>> | O) & WithoutJoins<K>,
   ): Promise<ResolvedCollectionDoc<K, O>>
-  create<T = DocumentData>(
-    collectionSlug: string,
-    dataOrOptions: DocumentData | LocalCreateOptions,
+  create<T = DocumentData, S extends string = string>(
+    collectionSlug: S,
+    dataOrOptions: (DocumentData | LocalCreateOptions) & WithoutJoins<S>,
   ): Promise<T>
 
   update<K extends keyof LontarCollections, O extends LocalUpdateOptions = LocalUpdateOptions>(
     collectionSlug: K,
-    options: O & { id: number | string },
+    options: O & { id: number | string } & WithoutJoins<K>,
   ): Promise<ResolvedCollectionDoc<K, O>>
   update<
     K extends keyof LontarCollections,
@@ -275,12 +299,12 @@ export interface LontarClient {
   >(
     collectionSlug: K,
     id: number | string,
-    maybeDataOrOptions?: Partial<LontarCollections[K]> | O,
+    maybeDataOrOptions?: (Partial<CollectionInput<K>> | O) & WithoutJoins<K>,
   ): Promise<ResolvedCollectionDoc<K, O>>
-  update<T = DocumentData>(
-    collectionSlug: string,
-    idOrOptions: number | string | LocalUpdateOptions,
-    maybeDataOrOptions?: DocumentData | Omit<LocalUpdateOptions, 'id'>,
+  update<T = DocumentData, S extends string = string>(
+    collectionSlug: S,
+    idOrOptions: number | string | (LocalUpdateOptions & WithoutJoins<S>),
+    maybeDataOrOptions?: (DocumentData | Omit<LocalUpdateOptions, 'id'>) & WithoutJoins<S>,
   ): Promise<T>
 
   delete<K extends keyof LontarCollections>(

@@ -10,6 +10,40 @@ import {
 } from './generator'
 import type { Config, CollectionConfig, GlobalConfig } from '@lontar/core'
 
+const COMPILER_OPTIONS: ts.CompilerOptions = {
+  noEmit: true,
+  target: ts.ScriptTarget.ESNext,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  strict: true,
+  skipLibCheck: true,
+}
+
+/**
+ * Type-checks each snippet and returns its error messages. Every snippet gets its own program,
+ * because the generated `declare module` blocks would otherwise merge; the parsed library files
+ * are shared between them.
+ */
+function compileSnippets(snippets: readonly string[]): string[][] {
+  const parsed = new Map<string, ts.SourceFile | undefined>()
+  return snippets.map((snippet, i) => {
+    const virtualPath = path.resolve(__dirname, `virtual-${i}.ts`)
+    const host = ts.createCompilerHost(COMPILER_OPTIONS)
+    const readSourceFile = host.getSourceFile.bind(host)
+    host.getSourceFile = (fileName, languageVersion) => {
+      if (fileName === virtualPath) {
+        return ts.createSourceFile(fileName, snippet, languageVersion, true)
+      }
+      if (!parsed.has(fileName)) parsed.set(fileName, readSourceFile(fileName, languageVersion))
+      return parsed.get(fileName)
+    }
+    const program = ts.createProgram([virtualPath], COMPILER_OPTIONS, host)
+    return ts
+      .getPreEmitDiagnostics(program, program.getSourceFile(virtualPath))
+      .map((d) => ts.flattenDiagnosticMessageText(d.messageText, ' '))
+  })
+}
+
 describe('singularize', () => {
   it('handles regular plural nouns', () => {
     expect(singularize('posts')).toBe('post')
@@ -901,43 +935,9 @@ async function runInvalidLocale() {
 }
 `
 
-    const compilerOptions: ts.CompilerOptions = {
-      noEmit: true,
-      target: ts.ScriptTarget.ESNext,
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      strict: true,
-      skipLibCheck: true,
-    }
-
-    const virtualPath = path.resolve(__dirname, 'virtual-test.ts')
-    const invalidPath = path.resolve(__dirname, 'invalid-test.ts')
-
-    const host = ts.createCompilerHost(compilerOptions)
-    const originalGetSourceFile = host.getSourceFile.bind(host)
-    host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
-      if (fileName === virtualPath) {
-        return ts.createSourceFile(fileName, validSnippet, languageVersion, true)
-      }
-      if (fileName === invalidPath) {
-        return ts.createSourceFile(fileName, invalidSnippet, languageVersion, true)
-      }
-      return originalGetSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile)
-    }
-
-    const program = ts.createProgram([virtualPath, invalidPath], compilerOptions, host)
-    const validSource = program.getSourceFile(virtualPath)
-    const invalidSource = program.getSourceFile(invalidPath)
-
-    const validDiagnostics = ts.getPreEmitDiagnostics(program, validSource)
-    expect(validDiagnostics).toHaveLength(0)
-
-    const invalidDiagnostics = ts.getPreEmitDiagnostics(program, invalidSource)
-    expect(invalidDiagnostics.length).toBeGreaterThan(0)
-    const errorMessages = invalidDiagnostics.map((d) =>
-      ts.flattenDiagnosticMessageText(d.messageText, ' '),
-    )
-    expect(errorMessages.some((msg) => msg.includes('misspelled-locale'))).toBe(true)
+    const [validErrors, invalidErrors] = compileSnippets([validSnippet, invalidSnippet])
+    expect(validErrors).toEqual([])
+    expect(invalidErrors?.some((msg) => msg.includes('misspelled-locale'))).toBe(true)
   }, 15000)
 
   it('generates string[] and number[] types for hasMany text and number fields', () => {
@@ -1014,5 +1014,186 @@ async function runInvalidLocale() {
     expect(output).not.toContain('mainTabs')
     expect(output).not.toContain('titleRow')
     expect(output).not.toContain('advanced')
+  })
+
+  describe('content model fields (#515)', () => {
+    const contentModelConfig: Config = {
+      secret: 'test-secret',
+      db: { name: 'mock' } as unknown as Config['db'],
+      collections: [
+        {
+          slug: 'authors',
+          fields: {
+            name: { type: 'text', required: true },
+            related: {
+              type: 'tabs',
+              tabs: [
+                {
+                  label: 'Posts',
+                  fields: { posts: { type: 'join', collection: 'posts', on: 'owner' } },
+                },
+              ],
+            },
+          },
+        },
+        { slug: 'teams', fields: { name: { type: 'text', required: true } } },
+        {
+          slug: 'posts',
+          fields: {
+            embed: { type: 'json' },
+            snippet: { type: 'code', language: 'html' },
+            layout: {
+              type: 'radio',
+              required: true,
+              options: ['wide', { label: 'Narrow', value: 'narrow' }],
+            },
+            location: { type: 'point' },
+            tags: { type: 'text', hasMany: true, required: true },
+            ratings: { type: 'number', hasMany: true },
+            owner: { type: 'relationship', relationTo: ['authors', 'teams'], required: true },
+            editors: { type: 'relationship', relationTo: ['authors', 'teams'], hasMany: true },
+          },
+        },
+      ],
+    }
+
+    it('generates every M13 field, with join fields read-only and absent from input types', () => {
+      expect(generateTypes(contentModelConfig)).toMatchInlineSnapshot(`
+        "/* eslint-disable */
+        // Generated by @lontar/cli. Do not edit directly.
+
+        export interface Author {
+          id: number
+          createdAt: string
+          updatedAt: string
+          name: string
+          readonly posts?: { docs: Post[]; totalDocs: number }
+        }
+
+        export type AuthorInput = Omit<Author, "posts">
+
+        export interface Team {
+          id: number
+          createdAt: string
+          updatedAt: string
+          name: string
+        }
+
+        export interface Post {
+          id: number
+          createdAt: string
+          updatedAt: string
+          embed?: Record<string, unknown> | unknown[] | string | number | boolean | null | null
+          snippet?: string | null
+          layout: "wide" | "narrow"
+          location?: [number, number] | null
+          tags: string[]
+          ratings?: number[] | null
+          owner: { relationTo: "authors"; value: number | Author } | { relationTo: "teams"; value: number | Team }
+          editors?: ({ relationTo: "authors"; value: number | Author } | { relationTo: "teams"; value: number | Team })[] | null
+        }
+
+        export type UserRole = "admin" | "editor"
+
+        export interface Config {
+          collections: {
+            authors: Author
+            teams: Team
+            posts: Post
+          }
+          globals: {
+
+          }
+        }
+
+        declare module '@lontar/core' {
+          interface UserRoleExtension {
+            role: UserRole
+          }
+          interface LontarCollections {
+            authors: Author
+            teams: Team
+            posts: Post
+          }
+          interface LontarCollectionsInput {
+            authors: AuthorInput
+          }
+          interface LontarGlobals {
+
+          }
+        }
+        "
+      `)
+    })
+
+    it('keeps join fields unlocalized in the all-locales shape', () => {
+      const output = generateTypes({
+        ...contentModelConfig,
+        localization: { locales: ['en', 'id'], defaultLocale: 'en' },
+      })
+      const allLocales = output.slice(output.indexOf('export interface AuthorAllLocales {'))
+      expect(allLocales).toContain('readonly posts?: { docs: Post[]; totalDocs: number }')
+      expect(output).toContain(
+        '  interface LontarCollectionsInput {\n    authors: AuthorInput\n  }',
+      )
+    })
+
+    it('gives the input type another name when a collection already uses it', () => {
+      const output = generateTypes({
+        ...contentModelConfig,
+        collections: [
+          ...contentModelConfig.collections,
+          { slug: 'author-inputs', fields: { note: { type: 'text' } } },
+        ],
+      })
+      expect(output).toContain('export interface AuthorInput {')
+      expect(output).toContain('export type AuthorInputData = Omit<Author, "posts">')
+    })
+
+    it('lets join fields be read but not written through the Local API', () => {
+      const prelude = `
+${generateTypes(contentModelConfig)}
+
+import type { LontarClient } from '@lontar/core'
+
+declare const lontar: LontarClient
+`
+      const valid = `${prelude}
+export async function run() {
+  const page = await lontar.find('authors')
+  const layout: 'wide' | 'narrow' | undefined = page.docs[0].posts?.docs[0].layout
+  const total: number | undefined = page.docs[0].posts?.totalDocs
+
+  await lontar.create('authors', { name: 'Ann' })
+  await lontar.create('authors', { data: { name: 'Ann' }, draft: true })
+  await lontar.create<Author>('authors', { name: 'Ann' })
+  await lontar.update('authors', 1, { name: 'Ann' })
+  await lontar.update('authors', 1, { data: { name: 'Ann' } })
+  await lontar.update('authors', { id: 1, data: { name: 'Ann' } })
+  await lontar.create('posts', {
+    layout: 'wide',
+    tags: ['a'],
+    location: [106.8, -6.2],
+    owner: { relationTo: 'teams', value: 1 },
+  })
+  return [layout, total]
+}
+`
+      const joinValue = 'posts: { docs: [], totalDocs: 0 }'
+      const invalidCalls = [
+        `lontar.create('authors', { name: 'Ann', ${joinValue} })`,
+        `lontar.create('authors', { data: { name: 'Ann', ${joinValue} } })`,
+        `lontar.update('authors', 1, { ${joinValue} })`,
+        `lontar.update('authors', 1, { data: { ${joinValue} } })`,
+        `lontar.update('authors', { id: 1, data: { ${joinValue} } })`,
+      ]
+
+      const [validErrors, ...invalidErrors] = compileSnippets([
+        valid,
+        ...invalidCalls.map((call) => `${prelude}\nexport const result = ${call}\n`),
+      ])
+      expect(validErrors).toEqual([])
+      expect(invalidErrors.map((errors) => errors.length > 0)).toEqual(invalidCalls.map(() => true))
+    }, 15000)
   })
 })

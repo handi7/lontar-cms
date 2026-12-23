@@ -28,6 +28,8 @@ export type {
   LontarClient,
   LontarCollections,
   LontarCollectionsAll,
+  LontarCollectionsInput,
+  CollectionInput,
   LontarGlobals,
   LontarGlobalsAll,
   LontarLocaleExtension,
