@@ -3,12 +3,11 @@ import type { Config } from '@lontar/core'
 import {
   applyLocalizationMigrationStatements,
   detectLocalizationTransitions,
-  flattenFields,
   inspectRemovedLocales,
   patchSnapshotForTransitions,
-  type DrizzleSnapshot,
   type LocalizationTransitions,
 } from './migrate-localization'
+import { flattenFields, type DrizzleSnapshot } from './migrate-shared'
 
 describe('migrate-localization (#426)', () => {
   describe('flattenFields', () => {
@@ -49,6 +48,38 @@ describe('migrate-localization (#426)', () => {
       const tags = flat.find((f) => f.name === 'tags')
       expect(tags?.field.hasMany).toBe(true)
       expect(tags?.field.localized).toBe(true)
+    })
+
+    it('sees through layout fields, skips joins and splits points and polymorphic relationships (#515)', () => {
+      const flat = flattenFields({
+        layout: {
+          type: 'tabs',
+          tabs: [
+            {
+              label: 'Main',
+              fields: {
+                line: { type: 'row', fields: { title: { type: 'text', localized: true } } },
+                extra: {
+                  type: 'collapsible',
+                  label: 'Extra',
+                  fields: { location: { type: 'point', localized: true } },
+                },
+              },
+            },
+          ],
+        },
+        owner: { type: 'relationship', relationTo: ['authors', 'teams'] },
+        links: { type: 'relationship', relationTo: ['authors', 'teams'], hasMany: true },
+        posts: { type: 'join', collection: 'posts', on: 'owner' },
+      })
+      expect(flat.map((f) => [f.name, f.field.localized])).toEqual([
+        ['title', true],
+        ['location__lng', true],
+        ['location__lat', true],
+        ['owner__relation_to', false],
+        ['owner__id', false],
+        ['links', false],
+      ])
     })
   })
 

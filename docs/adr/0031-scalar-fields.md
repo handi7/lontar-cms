@@ -249,6 +249,16 @@ If an existing collection field changes from `f.text()` to `f.text({ hasMany: tr
 - **Data preservation**: Non-null existing string values `'hello'` are converted to `['hello']`. Null values remain `null`.
 - The CLI migration generator (#515) must emit the appropriate SQL update (`JSON_ARRAY(col)` on MySQL, `jsonb_build_array(col)` on PostgreSQL) to preserve existing content during migrations.
 
+#### Changing from `hasMany` to Single Scalar
+
+- The first entry is kept and the rest are dropped. `migrate:create` warns and prints a query that counts the affected rows. An empty list becomes `null`, so the migration fails if the field is required.
+
+#### Version Snapshots and Nested Fields
+
+- The same migration converts the values stored in `_versions.snapshot`, including each locale of a localized field. Otherwise a pending draft would keep the old shape and fail validation when published.
+- Fields inside `array` and `blocks` are not converted. Their column stays JSON, so the change is not visible in the migration history.
+- Changing `localized` and `hasMany` on the same field in one migration is rejected.
+
 ---
 
 ## Consequences

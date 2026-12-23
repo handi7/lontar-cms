@@ -767,6 +767,22 @@ When enabling localization or toggling the `localized` option on fields with exi
 - **Removing locales**: Emits a warning during `migrate:create` before generating `DROP COLUMN` statements, preventing silent data loss.
 - **Junction tables**: Localized `hasMany` junction tables automatically backfill existing rows with `defaultLocale` before applying NOT NULL constraints.
 
+### Data-preserving field migrations
+
+`lontar migrate:create` also converts existing values when a field changes shape. Review the generated SQL, and any warnings the command prints, before you run `lontar migrate`:
+
+- **`hasMany` on `text` and `number`**: Turning it on wraps each value in a list (`'hello'` becomes `['hello']`). Turning it off keeps the first entry, and warns that the others are dropped.
+- **Single-target to polymorphic relationships**: Existing references are assigned to the **first** collection in `relationTo`, because the previous target isn't recorded in the migration history. Put the old target first (`relationTo: ['authors', 'organizations']`), or edit the SQL.
+- **Polymorphic to single-target relationships**: References to the remaining collection are kept, the others are removed, and the command warns about it.
+- **Drafts and version history**: Snapshots in `_versions` tables are converted in the same migration, so pending drafts can still be published.
+- **Layout fields**: Wrapping fields in `tabs`, `row` or `collapsible`, or unwrapping them, needs no migration.
+
+Some changes need manual work:
+
+- Fields inside `array` and `blocks` live in one JSON column, so `migrate:create` can't see that they changed shape. Convert that content yourself.
+- Changing `localized` and the shape of the same field at once is rejected. Create one migration for each.
+- Turning `hasMany` on or off for a `relationship` moves it between a column and a junction table, and existing references are not carried over.
+
 ## Mount in Next.js
 
 ```ts

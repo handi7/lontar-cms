@@ -226,6 +226,14 @@ interface AuthorPostsJoin {
 }
 ```
 
+#### Migrating Between Single-Target and Polymorphic
+
+`lontar migrate:create` (#515) converts existing references in columns, junction tables and version snapshots:
+
+- **To polymorphic**: Existing references are assigned to the first entry in `relationTo`. The migration history only records an integer column, not its target, so the command warns and notes the assumption in the SQL.
+- **To single-target**: References to other collections are cleared (single) or deleted (`hasMany`), with a warning and a query that counts them.
+- Changing `localized` and `relationTo` shape on the same field in one migration is rejected.
+
 ---
 
 ## Consequences
