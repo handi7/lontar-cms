@@ -1,6 +1,8 @@
 import {
   flattenFields,
   generateRowId,
+  repairLocaleDictionary,
+  repairLocaleValue,
   type Block,
   type Field,
   type Fields,
@@ -159,6 +161,18 @@ function extractRawValue(row: Record<string, unknown>, colName: string): unknown
   return val instanceof Date ? val.toISOString() : (val ?? null)
 }
 
+/** Reads the column of one locale, repairing content that was damaged before #541. */
+function readLocaleValue(
+  row: Record<string, unknown>,
+  colName: string,
+  locale: string,
+  field: Field,
+  localeCtx: ResolvedLocaleContext,
+): unknown {
+  const raw = extractRawValue(row, `${colName}_${locale}`)
+  return repairLocaleValue(raw, field, locale, localeCtx.allLocales)
+}
+
 function resolveLocalizedScalar(
   row: Record<string, unknown>,
   colName: string,
@@ -168,19 +182,19 @@ function resolveLocalizedScalar(
   if (localeCtx.isAll) {
     const dict: Record<string, unknown> = {}
     for (const loc of localeCtx.allLocales) {
-      dict[loc] = extractRawValue(row, `${colName}_${loc}`)
+      dict[loc] = readLocaleValue(row, colName, loc, field, localeCtx)
     }
     return dict
   }
 
   const requestedLoc = localeCtx.requestedLocale
-  let val = requestedLoc ? extractRawValue(row, `${colName}_${requestedLoc}`) : null
+  let val = requestedLoc ? readLocaleValue(row, colName, requestedLoc, field, localeCtx) : null
   if (
     isEmptyForFallback(val, field) &&
     localeCtx.fallbackLocale &&
     localeCtx.fallbackLocale !== requestedLoc
   ) {
-    val = extractRawValue(row, `${colName}_${localeCtx.fallbackLocale}`)
+    val = readLocaleValue(row, colName, localeCtx.fallbackLocale, field, localeCtx)
   }
   return val
 }
@@ -266,7 +280,8 @@ function projectSingleSubfield(
     return projectJsonSubfields(val as Record<string, unknown>, field.fields, localeCtx)
   }
   if (field.localized) {
-    return projectLocalizedSubfield(val, field, localeCtx)
+    const repaired = repairLocaleDictionary(val, field, localeCtx.allLocales)
+    return projectLocalizedSubfield(repaired, field, localeCtx)
   }
   return val
 }

@@ -26,6 +26,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import type { PgColumn } from 'drizzle-orm/pg-core'
 import pg from 'pg'
 import {
+  repairLocalizedDoc,
   DEFAULT_LIMIT,
   DEFAULT_MAX_PER_DOC,
   flattenFields,
@@ -2587,6 +2588,18 @@ function rowToVersionDoc(row: Record<string, unknown>): StoredVersion {
   }
 }
 
+/** Reads a version, repairing localized content that was damaged before #541. */
+function readVersionRow(
+  row: Record<string, unknown>,
+  target: CollectionConfig | GlobalConfig,
+  localization?: LocalizationConfig,
+): StoredVersion {
+  const version = rowToVersionDoc(row)
+  if (!localization) return version
+  const locales = getLocaleCodes(localization)
+  return { ...version, snapshot: repairLocalizedDoc(version.snapshot, target.fields, locales) }
+}
+
 async function updateAutosaveVersion(
   executor: DbExecutor,
   vTable: VersionsTable,
@@ -2814,7 +2827,7 @@ async function findVersions(
       .offset(offset)
 
     return {
-      docs: rows.map(rowToVersionDoc),
+      docs: rows.map((row) => readVersionRow(row, target, localization)),
       totalDocs,
       limit,
       page,
@@ -2848,7 +2861,7 @@ async function findVersionByID(
 
     const row = rows[0]
     if (!row) return null
-    return rowToVersionDoc(row)
+    return readVersionRow(row, target, localization)
   } catch (err) {
     handleDatabaseError(err, toErrorContext(target))
   }
@@ -2877,7 +2890,7 @@ async function findLatestDraftVersion(
     if (status !== 'draft') {
       return null
     }
-    return rowToVersionDoc(latest)
+    return readVersionRow(latest, target, localization)
   } catch (err) {
     handleDatabaseError(err, toErrorContext(target))
   }

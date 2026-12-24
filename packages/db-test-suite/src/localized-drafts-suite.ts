@@ -49,6 +49,35 @@ const footer = global({
   fields: { seo: f.group({ localized: true, fields: seoFields }) },
 })
 
+// Every kind of column a localized field can have (#541).
+const everyField = {
+  note: f.text(),
+  title: f.text({ localized: true }),
+  kind: f.select({ options: ['a', 'b'], localized: true }),
+  code: f.code({ localized: true }),
+  count: f.number({ localized: true }),
+  active: f.checkbox({ localized: true }),
+  day: f.date({ localized: true }),
+  tags: f.text({ hasMany: true, localized: true }),
+  meta: f.json({ localized: true }),
+  place: f.point({ localized: true }),
+  intro: f.richText({ localized: true }),
+  author: f.relationship({ relationTo: 'authors', localized: true }),
+  owner: f.relationship({ relationTo: ['authors', 'teams'], localized: true }),
+  links: f.array({ localized: true, fields: { label: f.text() } }),
+  rows: f.array({ fields: { label: f.text({ localized: true }) } }),
+  seo: f.group({ localized: true, fields: { heading: f.text(), size: f.number() } }),
+}
+const entries = collection({
+  slug: 'entries',
+  versions: { drafts: true },
+  fields: {
+    ...everyField,
+    authors: f.relationship({ relationTo: 'authors', hasMany: true, localized: true }),
+  },
+})
+const banner = global({ slug: 'banner', versions: { drafts: true }, fields: everyField })
+
 const richText = (text: string) => ({
   type: 'doc',
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
@@ -69,6 +98,41 @@ const id = {
 const enBody = { intro: richText('Hello'), reviewers: [1] }
 const idBody = { intro: richText('Halo'), reviewers: [2, 1] }
 
+const enEntry = {
+  title: 'EN',
+  kind: 'a',
+  code: '{"en":"1","id":"2"}',
+  count: 1,
+  active: true,
+  day: '2026-01-01T00:00:00.000Z',
+  tags: ['en'],
+  meta: { en: 1 },
+  place: [1, 2],
+  intro: richText('EN'),
+  author: 1,
+  owner: { relationTo: 'authors', value: 1 },
+  links: [{ id: 'l1', label: 'EN' }],
+  rows: [{ id: 'r1', label: 'EN' }],
+  seo: { heading: 'EN', size: 1 },
+}
+const idEntry = {
+  title: 'ID',
+  kind: 'b',
+  code: '{"en":"3","id":"4"}',
+  count: 2,
+  active: false,
+  day: '2026-02-02T00:00:00.000Z',
+  tags: ['id'],
+  meta: { id: 2 },
+  place: [3, 4],
+  intro: richText('ID'),
+  author: 2,
+  owner: { relationTo: 'teams', value: 1 },
+  links: [{ id: 'l2', label: 'ID' }],
+  rows: [{ id: 'r1', label: 'ID' }],
+  seo: { heading: 'ID', size: 2 },
+}
+
 export function registerLocalizedDraftsConformanceSuite(context: ConformanceSuiteContext): void {
   describe(`${context.name}: drafts of localized groups (integration)`, () => {
     let testDb: TestDatabaseHandle
@@ -83,8 +147,8 @@ export function registerLocalizedDraftsConformanceSuite(context: ConformanceSuit
       const config = defineConfig({
         secret: 'a-very-long-secret-key-that-is-at-least-32-chars-long!',
         db: adapter,
-        collections: [authors, teams, articles],
-        globals: [footer],
+        collections: [authors, teams, articles, entries],
+        globals: [footer, banner],
         localization,
       })
 
@@ -221,6 +285,174 @@ export function registerLocalizedDraftsConformanceSuite(context: ConformanceSuit
       await lontar.publishGlobal('footer')
       expect(await read('en')).toEqual(en)
       expect(await read('id')).toEqual(id)
+    })
+
+    describe('a document that was never published (#541)', () => {
+      const readEntry = (entryId: number, locale: string, draft = true) =>
+        lontar.findByID<DocumentData>('entries', {
+          id: entryId,
+          locale,
+          fallbackLocale: false,
+          draft,
+        })
+      const en = { ...enEntry, authors: [1] }
+      const id = { ...idEntry, authors: [2, 1] }
+
+      async function createEntry(): Promise<number> {
+        const doc = await lontar.create<DocumentData>('entries', {
+          data: { ...en, note: 'first' },
+          locale: 'en',
+          draft: true,
+        })
+        const entryId = Number(doc.id)
+        await lontar.update('entries', entryId, { data: id, locale: 'id', draft: true })
+        return entryId
+      }
+
+      it('keeps every field that a draft update leaves out', async () => {
+        const entryId = await createEntry()
+        for (const locale of ['id', 'en', 'id']) {
+          const saved = await lontar.update<DocumentData>('entries', entryId, {
+            data: { note: `by ${locale}` },
+            locale,
+            draft: true,
+          })
+          expect(saved).toMatchObject({ ...(locale === 'en' ? en : id), note: `by ${locale}` })
+          for (const draft of [true, false]) {
+            const read = draft
+              ? (loc: string) => readEntry(entryId, loc)
+              : (loc: string) =>
+                  adapter.findByID({
+                    collection: entries,
+                    id: entryId,
+                    locale: loc,
+                    fallbackLocale: false,
+                  })
+            expect(await read('en')).toMatchObject({ ...en, note: `by ${locale}` })
+            expect(await read('id')).toMatchObject({ ...id, note: `by ${locale}` })
+          }
+        }
+
+        await lontar.publish('entries', entryId)
+        expect(await readEntry(entryId, 'en', false)).toMatchObject(en)
+        expect(await readEntry(entryId, 'id', false)).toMatchObject(id)
+      })
+
+      it('merges a partial group and clears only the edited locale', async () => {
+        const entryId = await createEntry()
+        await lontar.update('entries', entryId, {
+          data: { seo: { heading: 'Baru' }, title: null, tags: [] },
+          locale: 'id',
+          draft: true,
+        })
+        expect(await readEntry(entryId, 'en')).toMatchObject(en)
+        expect(await readEntry(entryId, 'id')).toMatchObject({
+          ...id,
+          title: null,
+          tags: [],
+          seo: { heading: 'Baru', size: 2 },
+        })
+      })
+
+      it('keeps the pending draft of every locale after unpublishing', async () => {
+        const entryId = await createEntry()
+        await lontar.publish('entries', entryId)
+        for (const locale of ['en', 'id']) {
+          await lontar.update('entries', entryId, {
+            data: { title: `Pending ${locale}` },
+            locale,
+            draft: true,
+          })
+        }
+        await lontar.unpublish('entries', entryId)
+        await lontar.update('entries', entryId, { data: { note: 'x' }, locale: 'id', draft: true })
+        expect(await readEntry(entryId, 'en')).toMatchObject({ ...en, title: 'Pending en' })
+        expect(await readEntry(entryId, 'id')).toMatchObject({ ...id, title: 'Pending id' })
+      })
+
+      it('keeps both locales when they are saved at the same time', async () => {
+        const entryId = await createEntry()
+        await Promise.all(
+          ['en', 'id'].map((locale) =>
+            lontar.update('entries', entryId, {
+              data: { title: `Same time ${locale}` },
+              locale,
+              draft: true,
+            }),
+          ),
+        )
+        expect((await readEntry(entryId, 'en'))?.title).toBe('Same time en')
+        expect((await readEntry(entryId, 'id'))?.title).toBe('Same time id')
+      })
+
+      it('keeps every field of a global', async () => {
+        const read = (locale: string) =>
+          lontar.findGlobal<DocumentData>('banner', { locale, fallbackLocale: false, draft: true })
+        await lontar.updateGlobal('banner', { data: enEntry, locale: 'en', draft: true })
+        await lontar.updateGlobal('banner', { data: idEntry, locale: 'id', draft: true })
+        for (const locale of ['id', 'en']) {
+          const saved = await lontar.updateGlobal<DocumentData>('banner', {
+            data: { note: locale },
+            locale,
+            draft: true,
+          })
+          expect(saved).toMatchObject(locale === 'en' ? enEntry : idEntry)
+          expect(await read('en')).toMatchObject(enEntry)
+          expect(await read('id')).toMatchObject(idEntry)
+        }
+      })
+
+      it('repairs rows and drafts that were damaged before the fix', async () => {
+        const entryId = await createEntry()
+        const row = (await adapter.findByID({
+          collection: entries,
+          id: entryId,
+          locale: 'all',
+        })) as DocumentData
+        // What the old merge wrote: whole locale dictionaries in the columns of one locale.
+        const damaged = {
+          title: row.title,
+          kind: row.kind,
+          tags: row.tags,
+          intro: { ...(row.intro as DocumentData), ...idEntry.intro },
+          rows: row.rows,
+          seo: { heading: (row.seo as DocumentData).heading },
+        }
+        for (let save = 0; save < 2; save++) {
+          await adapter.update({ collection: entries, id: entryId, data: damaged, locale: 'id' })
+        }
+        // MySQL stored text dictionaries as "[object Object]", so their content is gone there.
+        const text = (value: string) => (context.dialect === 'mysql' ? null : value)
+        const repaired = {
+          ...id,
+          title: text('ID'),
+          kind: text('b'),
+          seo: { heading: text('ID'), size: 2 },
+        }
+        const readRow = (locale: string) =>
+          adapter.findByID({ collection: entries, id: entryId, locale, fallbackLocale: false })
+        expect(await readRow('en')).toMatchObject(en)
+        expect(await readRow('id')).toMatchObject(repaired)
+
+        await adapter.saveVersion!({
+          collection: entries,
+          parentId: entryId,
+          snapshot: {
+            ...row,
+            title: {
+              en: 'EN',
+              id: context.dialect === 'mysql' ? '[object Object]' : JSON.stringify(row.title),
+            },
+            intro: { ...(row.intro as DocumentData), id: damaged.intro },
+          },
+          status: 'draft',
+          autosave: false,
+        })
+        expect(await readEntry(entryId, 'id')).toMatchObject({ ...id, title: text('ID') })
+        await lontar.publish('entries', entryId)
+        expect(await readEntry(entryId, 'en', false)).toMatchObject(en)
+        expect(await readEntry(entryId, 'id', false)).toMatchObject({ ...id, title: text('ID') })
+      })
     })
   })
 }
