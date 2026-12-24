@@ -211,11 +211,6 @@ function projectFieldByType(
   field: CommonFieldInfo,
   ctx: ProjectLocaleContext,
 ): unknown {
-  if (field.type === 'group' && field.fields) {
-    return val && typeof val === 'object' && !Array.isArray(val)
-      ? projectCanonicalDoc(val as DocumentData, field.fields as Fields, ctx)
-      : val
-  }
   if (field.type === 'array' || field.type === 'blocks') {
     return projectSubfieldContainer(val, field, ctx)
   }
@@ -229,6 +224,9 @@ function projectSingleField(
   reqLocale: string,
   fbLocale?: string,
 ): unknown {
+  if (field.type === 'group' && field.fields) {
+    return isPlainObject(val) ? projectCanonicalDoc(val, getGroupFields(field), ctx) : val
+  }
   if (field.localized) {
     return field.type === 'array' || field.type === 'blocks'
       ? projectLocalizedContainer(val, reqLocale, fbLocale)
@@ -256,13 +254,58 @@ function normalizeFieldList(fields: Fields | readonly unknown[]): CommonFieldInf
   return []
 }
 
-export function projectCanonicalDoc(
+/** The fields of a group. Those of a localized group are localized too, as in the adapters. */
+function getGroupFields(group: CommonFieldInfo): CommonFieldInfo[] {
+  const fields = normalizeFieldList(group.fields as Fields | readonly unknown[])
+  return group.localized ? fields.map((field) => ({ ...field, localized: true })) : fields
+}
+
+/**
+ * Drafts saved before #540 can hold a localized group as `{ id: { heading } }`, sometimes next to
+ * the canonical `{ heading: { en, id } }`. Moves such edits into the fields, where they win
+ * because they were made later. A key only counts as a locale if its value holds group fields.
+ */
+function normalizeLocalizedGroup(
+  value: Record<string, unknown>,
+  fields: readonly CommonFieldInfo[],
+): Record<string, unknown> {
+  const names = new Set(fields.map((field) => field.name))
+  let result: Record<string, unknown> = {}
+  const edits: Array<[locale: string, edit: Record<string, unknown>]> = []
+  for (const [key, entry] of Object.entries(value)) {
+    const isEdit =
+      !names.has(key) && isPlainObject(entry) && Object.keys(entry).some((name) => names.has(name))
+    if (isEdit) edits.push([key, entry])
+    else result[key] = entry
+  }
+  for (const [locale, edit] of edits) result = mergeDraftLocaleData(fields, result, edit, locale)
+  return result
+}
+
+/** Rewrites every localized group in a canonical document to one locale dictionary per field. */
+export function normalizeLocalizedGroups(
   doc: DocumentData,
+  fields: Fields | readonly unknown[],
+): DocumentData {
+  const result: DocumentData = { ...doc }
+  for (const field of normalizeFieldList(fields)) {
+    const value = doc[field.name]
+    if (field.type !== 'group' || !field.fields || !isPlainObject(value)) continue
+    const groupFields = getGroupFields(field)
+    const group = field.localized ? normalizeLocalizedGroup(value, groupFields) : value
+    result[field.name] = normalizeLocalizedGroups(group, groupFields)
+  }
+  return result
+}
+
+export function projectCanonicalDoc(
+  canonicalDoc: DocumentData,
   fields: Fields | readonly unknown[],
   ctx: ProjectLocaleContext,
 ): DocumentData {
-  if (!doc || typeof doc !== 'object') return doc
-  if (!ctx.locale || ctx.locale === 'all') return doc
+  if (!canonicalDoc || typeof canonicalDoc !== 'object' || !ctx.locale) return canonicalDoc
+  const doc = normalizeLocalizedGroups(canonicalDoc, fields)
+  if (ctx.locale === 'all') return doc
 
   const reqLocale = ctx.locale
   const fbLocale = resolveFallbackLocale(ctx)
@@ -366,19 +409,18 @@ function mergeSubfieldContainer(
 function mergeDraftGroupField(
   origVal: unknown,
   incomingVal: unknown,
-  fields: unknown,
+  group: CommonFieldInfo,
   locale: string,
   defaultLocale?: string,
 ): unknown {
-  const origGroup =
-    origVal && typeof origVal === 'object' && !Array.isArray(origVal)
-      ? (origVal as Record<string, unknown>)
-      : {}
-  const incGroup =
-    incomingVal && typeof incomingVal === 'object' && !Array.isArray(incomingVal)
-      ? (incomingVal as Record<string, unknown>)
-      : {}
-  return mergeDraftLocaleData(fields as Fields, origGroup, incGroup, locale, defaultLocale)
+  const fields = getGroupFields(group)
+  const origGroup = isPlainObject(origVal) ? origVal : {}
+  let incGroup = isPlainObject(incomingVal) ? incomingVal : {}
+  // Setting a localized group to null clears it in this locale only.
+  if (group.localized && incomingVal === null) {
+    incGroup = Object.fromEntries(fields.map((field) => [field.name, null]))
+  }
+  return mergeDraftLocaleData(fields, origGroup, incGroup, locale, defaultLocale)
 }
 
 function mergeDraftNonLocalizedField(
@@ -388,9 +430,6 @@ function mergeDraftNonLocalizedField(
   locale: string,
   defaultLocale?: string,
 ): unknown {
-  if (field.type === 'group' && field.fields) {
-    return mergeDraftGroupField(origVal, incomingVal, field.fields, locale, defaultLocale)
-  }
   if (field.type === 'array' || field.type === 'blocks') {
     return mergeSubfieldContainer(origVal, incomingVal, field, locale, defaultLocale)
   }
@@ -404,6 +443,9 @@ function mergeDraftSingleField(
   locale: string,
   defaultLocale?: string,
 ): unknown {
+  if (field.type === 'group' && field.fields) {
+    return mergeDraftGroupField(origVal, incomingVal, field, locale, defaultLocale)
+  }
   if (field.localized) {
     return field.type === 'array' || field.type === 'blocks'
       ? mergeLocalizedContainer(origVal, incomingVal, locale)
@@ -455,14 +497,14 @@ function mergeAllLocalesField(
   incomingVal: unknown,
   field: CommonFieldInfo,
 ): unknown {
-  if (field.localized) return mergeAllLocalesLocalizedValue(origVal, incomingVal)
   if (field.type === 'group' && field.fields && isPlainObject(incomingVal)) {
     return mergeDraftAllLocalesData(
-      field.fields as Fields,
+      getGroupFields(field),
       isPlainObject(origVal) ? origVal : {},
       incomingVal,
     )
   }
+  if (field.localized) return mergeAllLocalesLocalizedValue(origVal, incomingVal)
   if (field.type === 'array' || field.type === 'blocks') {
     return mergeAllLocalesRows(origVal, incomingVal, field)
   }
@@ -491,14 +533,15 @@ function mergeDraftAllLocalesData(
 
 export function mergeDraftLocaleData(
   fields: Fields | readonly unknown[],
-  originalDoc: DocumentData,
+  storedDoc: DocumentData,
   incomingData: DocumentData,
   locale: string | undefined,
   defaultLocale?: string,
 ): DocumentData {
   if (!locale) {
-    return { ...originalDoc, ...incomingData }
+    return { ...storedDoc, ...incomingData }
   }
+  const originalDoc = normalizeLocalizedGroups(storedDoc, fields)
   if (locale === 'all') {
     return mergeDraftAllLocalesData(fields, originalDoc, incomingData)
   }

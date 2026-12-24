@@ -11,7 +11,12 @@ import type { DocStatusTransition } from '../hooks/types'
 import { populateDoc } from '../populate'
 import { cleanupReplacedMedia } from '../server/routes/collection-upload'
 import { AccessDeniedError, NotFoundError, ValidationError } from './errors'
-import { extractLocaleCodes, projectCanonicalDoc, resolveOperationLocale } from './locale'
+import {
+  extractLocaleCodes,
+  normalizeLocalizedGroups,
+  projectCanonicalDoc,
+  resolveOperationLocale,
+} from './locale'
 import { executeGlobalUpdate, executeUpdate, type MutationExecutionResult } from './mutation'
 import { assertRowAccess } from './row-access'
 
@@ -60,7 +65,7 @@ async function resolvePublishPayload(
   if (statusTransition === 'publish' && collection.versions && db.findLatestDraftVersion) {
     const latestDraft = await db.findLatestDraftVersion({ collection, parentId: id })
     if (latestDraft) {
-      return latestDraft.snapshot
+      return normalizeLocalizedGroups(latestDraft.snapshot, collection.fields)
     }
   }
   // Unpublishing only flips `_status`. Re-sending the loaded document would write the
@@ -331,7 +336,7 @@ async function resolveGlobalPublishPayload(
     const parentId = Number(originalDoc.id ?? 1)
     const latestDraft = await db.findLatestDraftVersion({ global, parentId })
     if (latestDraft) {
-      return latestDraft.snapshot
+      return normalizeLocalizedGroups(latestDraft.snapshot, global.fields)
     }
   }
   return originalDoc

@@ -85,7 +85,7 @@ function projectVersionSnapshot(
   locale?: string,
   fallbackLocale?: string | false,
 ): DocumentData {
-  if (!config.localization || locale === 'all') {
+  if (!config.localization) {
     return snapshot
   }
   return projectCanonicalDoc(snapshot, fields, {

@@ -97,3 +97,99 @@ describe('projectCanonicalDoc is idempotent for localized richText', () => {
     expect(projectCanonicalDoc(once, fields, ctx)).toEqual(once)
   })
 })
+
+// Adapters store a localized group per field and locale: `{ heading: { en, id } }` (ADR 0028).
+describe('localized groups (#540)', () => {
+  const groupFields = {
+    seo: f.group({
+      localized: true,
+      fields: {
+        line: f.row({ fields: { heading: f.text() } }),
+        owner: f.relationship({ relationTo: ['authors', 'teams'] }),
+        social: f.group({ fields: { handle: f.text() } }),
+        links: f.array({ fields: { label: f.text() } }),
+      },
+    }),
+  }
+  const owner = { relationTo: 'authors', value: 1 }
+  const stored = {
+    heading: { en: 'A', id: 'B' },
+    owner: { en: owner, id: null },
+    social: { handle: { en: '@a', id: '@b' } },
+    links: { en: [{ id: 'r1', label: 'one' }], id: [] },
+  }
+  const merge = (original: unknown, incoming: unknown, locale: string) =>
+    mergeDraftLocaleData(groupFields, { seo: original }, { seo: incoming }, locale, 'en').seo
+  const project = (seo: unknown, locale: string, fallbackLocale?: false) =>
+    projectCanonicalDoc({ seo }, groupFields, { locale, fallbackLocale, defaultLocale: 'en' }).seo
+
+  it('merges an edit into each field and keeps the other locale', () => {
+    const incoming = {
+      heading: 'C',
+      owner: { relationTo: 'teams', value: 2 },
+      social: { handle: '@c' },
+      links: [{ id: 'r2', label: 'dua' }],
+    }
+    expect(merge(stored, incoming, 'id')).toEqual({
+      heading: { en: 'A', id: 'C' },
+      owner: { en: owner, id: { relationTo: 'teams', value: 2 } },
+      social: { handle: { en: '@a', id: '@c' } },
+      links: { en: [{ id: 'r1', label: 'one' }], id: [{ id: 'r2', label: 'dua' }] },
+    })
+    expect(merge(null, { heading: 'C' }, 'id')).toEqual({ heading: { id: 'C' } })
+  })
+
+  it('clears only the edited locale when the group is set to null', () => {
+    expect(merge(stored, null, 'id')).toEqual({
+      heading: { en: 'A', id: null },
+      owner: { en: owner, id: null },
+      social: { handle: { en: '@a', id: null } },
+      links: { en: [{ id: 'r1', label: 'one' }], id: [] },
+    })
+  })
+
+  it('keeps locales a locale=all write does not mention', () => {
+    expect(merge(stored, { heading: { id: 'C' } }, 'all')).toEqual({
+      ...stored,
+      heading: { en: 'A', id: 'C' },
+    })
+  })
+
+  it('projects one locale, falling back per field, and is idempotent', () => {
+    const en = {
+      heading: 'A',
+      owner,
+      social: { handle: '@a' },
+      links: [{ id: 'r1', label: 'one' }],
+    }
+    expect(project(stored, 'en')).toEqual(en)
+    expect(project(en, 'en')).toEqual(en)
+    expect(project(stored, 'id')).toMatchObject({ heading: 'B', owner, social: { handle: '@b' } })
+    expect(project(stored, 'id', false)).toMatchObject({ heading: 'B', owner: null })
+    expect(project(null, 'en')).toBeNull()
+  })
+
+  it('repairs drafts saved with the locale around the fields, letting that newer edit win', () => {
+    const broken = { ...stored, id: { heading: 'New', social: { handle: '@new' } } }
+    const repaired = {
+      ...stored,
+      heading: { en: 'A', id: 'New' },
+      social: { handle: { en: '@a', id: '@new' } },
+    }
+    expect(project(broken, 'all')).toEqual(repaired)
+    expect(project(broken, 'en')).toMatchObject({ heading: 'A' })
+    expect(project(broken, 'id')).toMatchObject({ heading: 'New' })
+    expect(merge(broken, { heading: 'EN' }, 'en')).toEqual({
+      ...repaired,
+      heading: { en: 'EN', id: 'New' },
+    })
+    expect(project({ en: { heading: 'A' }, id: { heading: 'B' } }, 'all')).toEqual({
+      heading: { en: 'A', id: 'B' },
+    })
+  })
+
+  it('does not mistake a field that left the config for a locale', () => {
+    const seo = { heading: { en: 'A' }, removed: { en: 'x', id: 'y' } }
+    expect(project(seo, 'all')).toEqual(seo)
+  })
+})
