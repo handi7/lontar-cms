@@ -98,6 +98,50 @@ const id = {
 const enBody = { intro: richText('Hello'), reviewers: [1] }
 const idBody = { intro: richText('Halo'), reviewers: [2, 1] }
 
+// `secret` is hidden from everyone who is subject to access control, so a save by them has to put
+// it back from the stored document (#544).
+const hiddenFields = {
+  title: f.text({ localized: true }),
+  rows: f.array({
+    fields: {
+      label: f.text({ localized: true }),
+      secret: f.text({ localized: true, access: { read: () => false, update: () => false } }),
+    },
+  }),
+}
+const seenByHooks: unknown[] = []
+const hooks = {
+  beforeValidate: [
+    ({ data, originalDoc }: { data: DocumentData; originalDoc?: DocumentData }) => {
+      seenByHooks.push(originalDoc?.title)
+      return data
+    },
+  ],
+  beforeChange: [
+    ({ data, originalDoc }: { data: DocumentData; originalDoc?: DocumentData }) => {
+      seenByHooks.push(originalDoc?.title)
+      return data
+    },
+  ],
+  afterChange: [
+    ({ previousDoc }: { previousDoc?: DocumentData }) => {
+      seenByHooks.push(previousDoc?.title)
+    },
+  ],
+}
+const everyone = { read: () => true, update: () => true }
+const guardedPages = collection({
+  slug: 'guarded-pages',
+  versions: { drafts: true },
+  access: everyone,
+  hooks,
+  fields: hiddenFields,
+})
+const guardedGlobals = ['guarded-live', 'guarded-draft', 'guarded-pending', 'guarded-all'].map(
+  (slug) =>
+    global({ slug, versions: { drafts: true }, access: everyone, hooks, fields: hiddenFields }),
+)
+
 const enEntry = {
   title: 'EN',
   kind: 'a',
@@ -147,8 +191,8 @@ export function registerLocalizedDraftsConformanceSuite(context: ConformanceSuit
       const config = defineConfig({
         secret: 'a-very-long-secret-key-that-is-at-least-32-chars-long!',
         db: adapter,
-        collections: [authors, teams, articles, entries],
-        globals: [footer, banner],
+        collections: [authors, teams, articles, entries, guardedPages],
+        globals: [footer, banner, ...guardedGlobals],
         localization,
       })
 
@@ -452,6 +496,76 @@ export function registerLocalizedDraftsConformanceSuite(context: ConformanceSuit
         await lontar.publish('entries', entryId)
         expect(await readEntry(entryId, 'en', false)).toMatchObject(en)
         expect(await readEntry(entryId, 'id', false)).toMatchObject({ ...id, title: text('ID') })
+      })
+    })
+
+    describe.each(['collection', 'global'] as const)('restricted saves of a %s (#544)', (kind) => {
+      interface Target {
+        save: (data: DocumentData, options: DocumentData) => Promise<unknown>
+        read: () => Promise<DocumentData | null>
+      }
+      const page = (label: unknown, secret?: unknown) => ({
+        title: label,
+        rows: [{ id: 'r1', label, ...(secret === undefined ? {} : { secret }) }],
+      })
+
+      async function createTarget(slug: string, options: DocumentData): Promise<Target> {
+        if (kind === 'global') {
+          const target = guardedGlobals.find((entry) => entry.slug === slug)!
+          await lontar.updateGlobal(slug, { data: page('EN', 'sEN'), locale: 'en', ...options })
+          await lontar.updateGlobal(slug, { data: page('ID', 'sID'), locale: 'id', ...options })
+          return {
+            save: (data, saveOptions) => lontar.updateGlobal(slug, { data, ...saveOptions }),
+            read: () =>
+              lontar.findGlobal<DocumentData>(target.slug, { locale: 'all', draft: true }),
+          }
+        }
+        const doc = await lontar.create<DocumentData>('guarded-pages', {
+          data: page('EN', 'sEN'),
+          locale: 'en',
+          ...options,
+        })
+        const pageId = Number(doc.id)
+        await lontar.update('guarded-pages', pageId, {
+          data: page('ID', 'sID'),
+          locale: 'id',
+          ...options,
+        })
+        return {
+          save: (data, saveOptions) =>
+            lontar.update('guarded-pages', pageId, { data, ...saveOptions }),
+          read: () =>
+            lontar.findByID<DocumentData>('guarded-pages', {
+              id: pageId,
+              locale: 'all',
+              draft: true,
+            }),
+        }
+      }
+
+      it.each([
+        ['published content', 'guarded-live', false, false],
+        ['a draft that was never published', 'guarded-draft', true, true],
+        ['a new draft of published content', 'guarded-pending', false, true],
+      ])('keeps hidden translations in %s', async (_name, slug, startsAsDraft, draft) => {
+        const target = await createTarget(slug, { draft: startsAsDraft })
+        seenByHooks.length = 0
+        await target.save(page('ID2'), { locale: 'id', draft, overrideAccess: false })
+        expect(seenByHooks).toEqual(['ID', 'ID', 'ID'])
+        await target.save(page('EN2'), { locale: 'en', draft, overrideAccess: false })
+        expect(await target.read()).toMatchObject({
+          title: { en: 'EN2', id: 'ID2' },
+          rows: [{ label: { en: 'EN2', id: 'ID2' }, secret: { en: 'sEN', id: 'sID' } }],
+        })
+      })
+
+      it('keeps hidden translations when every locale is saved at once', async () => {
+        const target = await createTarget('guarded-all', { draft: false })
+        const both = { en: 'EN2', id: 'ID2' }
+        await target.save(page(both), { locale: 'all', draft: false, overrideAccess: false })
+        expect(await target.read()).toMatchObject({
+          rows: [{ label: both, secret: { en: 'sEN', id: 'sID' } }],
+        })
       })
     })
   })
