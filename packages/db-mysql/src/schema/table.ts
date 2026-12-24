@@ -209,8 +209,8 @@ export type JunctionTable = MySqlTable & {
   _locale?: AnyMySqlColumn
 }
 
-export function getJunctionTableName(collectionSlug: string, fieldName: string): string {
-  return `${collectionSlug}_${fieldName}`
+export function getJunctionTableName(entitySlug: string, fieldName: string): string {
+  return `${entitySlug}_${fieldName}`
 }
 
 export function getJunctionParentLocaleOrderIndexName(tableName: string): string {
@@ -582,13 +582,13 @@ export function flattenGroupFields(
   return result
 }
 
-export function getCollectionJunctionTables(
-  collection: CollectionConfig,
+export function getEntityJunctionTables(
+  entity: CollectionConfig | GlobalConfig,
 ): Record<string, JunctionTable> {
   const tables: Record<string, JunctionTable> = {}
-  for (const { name, field } of flattenGroupFields(collection.fields)) {
+  for (const { name, field } of flattenGroupFields(entity.fields)) {
     if (field.type === 'relationship' && field.hasMany) {
-      const tableName = getJunctionTableName(collection.slug, name)
+      const tableName = getJunctionTableName(entity.slug, name)
       tables[name] = createJunctionTable(
         tableName,
         Boolean(field.localized),

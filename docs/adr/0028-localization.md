@@ -203,7 +203,7 @@ gallery: f.array({
 
 #### B. Localized `hasMany` Relationships
 
-Collections with `hasMany: true` relationships use a dedicated junction table: `${collectionSlug}_${fieldName}` (e.g. `posts_tags`).
+Collections and globals with `hasMany: true` relationships use a dedicated junction table: `${slug}_${fieldName}` (e.g. `posts_tags`).
 
 - If `localized: true`: The junction table adds a `_locale varchar(10) NOT NULL` column:
   ```

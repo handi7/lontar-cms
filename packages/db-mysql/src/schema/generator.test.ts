@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { getTableConfig } from 'drizzle-orm/mysql-core'
-import type { CollectionConfig, Config, DatabaseAdapter } from '@lontar/core'
+import type { CollectionConfig, Config, DatabaseAdapter, GlobalConfig } from '@lontar/core'
 import { findDrizzleKitBin } from '@lontar/db-test-suite'
 import { mysqlAdapter } from '../adapter'
 import { isMySqlAvailable, setupTestDatabase, type TestDatabase } from '../test-database'
@@ -891,6 +891,40 @@ describe('generateSchemaFile', () => {
         fs.rmSync(tmpDir, { recursive: true, force: true })
       }
     })
+  })
+
+  it('renders junction tables for hasMany relationships on globals (#542)', () => {
+    const render = (fields: GlobalConfig['fields']): string =>
+      generateSchemaFile({
+        secret: 'test-secret',
+        db: fakeAdapter,
+        collections: [],
+        globals: [{ slug: 'site-menu', fields }],
+        localization: { locales: ['en', 'id'], defaultLocale: 'en' },
+      })
+    const table = (output: string, name: string): string => {
+      const start = output.indexOf(`= mysqlTable(\n  '${name}'`)
+      expect(start).toBeGreaterThan(-1)
+      return output.slice(start).split('\n)')[0]!
+    }
+
+    const output = render({
+      links: { type: 'relationship', relationTo: 'posts', hasMany: true },
+      mixed: { type: 'relationship', relationTo: ['posts', 'pages'], hasMany: true },
+      nav: {
+        type: 'group',
+        localized: true,
+        fields: { items: { type: 'relationship', relationTo: 'posts', hasMany: true } },
+      },
+    })
+    expect(output).toMatch(/import \{[^}]*\bunique\b/)
+    expect(output).toContain('export const siteMenuLinks = mysqlTable(')
+    expect(table(output, 'site-menu_links')).not.toMatch(/_locale|relationTo/)
+    expect(table(output, 'site-menu_mixed')).toContain("relationTo: varchar('relation_to'")
+    expect(table(output, 'site-menu_nav__items')).toContain("_locale: varchar('_locale'")
+
+    const single = render({ link: { type: 'relationship', relationTo: 'posts' } })
+    expect(single).not.toContain('site-menu_')
   })
 
   it('produces identical generateSchemaFile output when fields are wrapped in layout containers', () => {

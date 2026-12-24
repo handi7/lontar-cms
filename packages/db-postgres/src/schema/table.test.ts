@@ -6,7 +6,7 @@ import {
   collectionToTable,
   createJunctionTable,
   createVersionsTable,
-  getCollectionJunctionTables,
+  getEntityJunctionTables,
   getCollectionVersionsTable,
   getJunctionParentLocaleOrderIndexName,
   getJunctionParentLocaleTargetUniqueName,
@@ -254,7 +254,7 @@ describe('collectionToTable', () => {
   })
 
   it('creates junction tables for hasMany relationships', () => {
-    const junctionTables = getCollectionJunctionTables(posts)
+    const junctionTables = getEntityJunctionTables(posts)
     expect(junctionTables.categories).toBeDefined()
     const columns = getTableColumns(junctionTables.categories!) as Record<string, AnyPgColumn>
     expect(Object.keys(columns)).toEqual(['id', 'parentId', 'targetId', 'order'])
@@ -654,7 +654,7 @@ describe('collectionToTable', () => {
     })
 
     it('creates localized junction table with _locale column and composite unique/index', () => {
-      const junctionTables = getCollectionJunctionTables(localizedPosts)
+      const junctionTables = getEntityJunctionTables(localizedPosts)
       const tagsJunction = junctionTables.tags
       expect(tagsJunction).toBeDefined()
 
@@ -844,7 +844,7 @@ describe('collectionToTable', () => {
       expect(col(columns, 'meta__reviewer__relation_to_id').notNull).toBe(false)
       expect(col(columns, 'meta__reviewer__id_id').notNull).toBe(false)
 
-      const jTables = getCollectionJunctionTables(polyCol)
+      const jTables = getEntityJunctionTables(polyCol)
       expect(jTables.related).toBeDefined()
       const jCols = getTableColumns(jTables.related!) as Record<string, AnyPgColumn>
       expect(Object.keys(jCols)).toEqual(['id', 'parentId', 'relationTo', 'targetId', 'order'])
@@ -868,7 +868,7 @@ describe('collectionToTable', () => {
       const table = collectionToTable(authorsCol)
       const columns = getTableColumns(table) as Record<string, AnyPgColumn>
       expect(Object.keys(columns)).toEqual(['id', 'name', 'createdAt', 'updatedAt'])
-      expect(getCollectionJunctionTables(authorsCol)).toEqual({})
+      expect(getEntityJunctionTables(authorsCol)).toEqual({})
     })
   })
 })
