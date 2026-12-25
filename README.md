@@ -1071,6 +1071,83 @@ override the same tokens on both dark selectors:
 Internal class names and any utility prefix are implementation details, not supported
 theming APIs. Use the tokens rather than targeting individual admin components.
 
+## Mount in React Router
+
+> **Target API.** The React Router and Astro sections are the agreed spec from [ADR 0036](docs/adr/0036-framework-adapters.md). They land with [#562](https://github.com/handi7/lontar-cms/issues/562) and [#563](https://github.com/handi7/lontar-cms/issues/563).
+
+```ts
+// app/routes.ts
+import { route, type RouteConfig } from '@react-router/dev/routes'
+
+export default [
+  route('api/*', 'routes/api.ts'),
+  route('admin/*', 'routes/admin.tsx'),
+  // your routes
+] satisfies RouteConfig
+```
+
+```ts
+// app/routes/api.ts
+import { createRouteHandlers } from '@lontar/react-router'
+import config from '../../lontar.config'
+
+const lontar = createRouteHandlers(config, { baseURL: process.env.LONTAR_URL })
+export const loader = lontar.loader
+export const action = lontar.action
+```
+
+Write the two exports out. React Router's build fails on `export const { loader, action } = ...`.
+
+```tsx
+// app/routes/admin.tsx
+import { Admin } from '@lontar/admin'
+import '@lontar/admin/styles.css'
+
+export default function AdminPage() {
+  return <Admin apiBase="/api" basePath="/admin" />
+}
+```
+
+## Mount in Astro
+
+Lontar needs server output on Node, and the React integration for the admin:
+
+```js
+// astro.config.mjs
+import { defineConfig } from 'astro/config'
+import node from '@astrojs/node'
+import react from '@astrojs/react'
+
+export default defineConfig({
+  output: 'server',
+  adapter: node({ mode: 'standalone' }),
+  integrations: [react()],
+  security: { allowedDomains: [{ hostname: 'example.com' }] }, // your public host
+})
+```
+
+Without your host in `allowedDomains`, Astro answers uploads with `403 Cross-site POST form submissions are forbidden`.
+
+```ts
+// src/pages/api/[...lontar].ts
+import { createAPIRoute } from '@lontar/astro'
+import config from '../../../lontar.config'
+
+export const prerender = false
+export const ALL = createAPIRoute(config, { baseURL: process.env.LONTAR_URL })
+```
+
+```astro
+---
+// src/pages/admin/[...path].astro, where AdminApp renders <Admin> as in React Router
+import AdminApp from '../../components/AdminApp'
+---
+
+<html lang="en">
+  <body style="margin: 0"><AdminApp client:only="react" /></body>
+</html>
+```
+
 ## Mount in standalone Node
 
 ```ts
