@@ -176,7 +176,23 @@ function parseRelationshipField(val: string, hasMany?: boolean, isPolymorphic = 
   return parseNumericField(val)
 }
 
+/** Fields whose value is an object or a list, which a form can only hold as JSON. */
+const JSON_FIELD_TYPES: ReadonlySet<Field['type']> = new Set([
+  'richText',
+  'json',
+  'point',
+  'group',
+  'array',
+  'blocks',
+])
+
+function isJsonField(field: Field): boolean {
+  if (field.type === 'text' || field.type === 'number') return Boolean(field.hasMany)
+  return JSON_FIELD_TYPES.has(field.type)
+}
+
 function parseStringField(val: string, field: Field): unknown {
+  if (isJsonField(field)) return parseJsonField(val)
   if (field.localized && (val.startsWith('{') || val.startsWith('['))) {
     try {
       return JSON.parse(val)
@@ -190,8 +206,6 @@ function parseStringField(val: string, field: Field): unknown {
       return parseNumericField(val)
     case 'checkbox':
       return parseBooleanField(val)
-    case 'richText':
-      return parseJsonField(val)
     case 'relationship':
       return parseRelationshipField(val, field.hasMany, Array.isArray(field.relationTo))
     default:
