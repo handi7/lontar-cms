@@ -1,9 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Config } from '@lontar/core'
 import { loadConfig } from '../config'
-import { findDrizzleKitBin } from '../utils/drizzle-kit'
+import { getDialect, runDrizzleGenerate } from '../utils/drizzle-kit'
 import { resolveMigrationsDir } from '../utils/migrations-dir'
 import {
   applyFieldMigrationStatements,
@@ -249,49 +248,32 @@ function prepareSnapshotForGenerate(migrationsDir: string, config: Config): Prep
   }
 }
 
-function executeDrizzleKit(bin: string, args: string[], cwd: string): void {
-  if (bin.endsWith('.cjs') || bin.endsWith('.js')) {
-    execFileSync(process.execPath, [bin, ...args], { cwd, stdio: 'inherit' })
-  } else {
-    execFileSync(bin, args, { cwd, stdio: 'inherit' })
-  }
-}
-
 export async function migrateCreate(options: MigrateCreateOptions = {}): Promise<void> {
   const cwd = options.cwd ?? process.cwd()
   const config = await loadConfig(cwd, { envFile: options.envFile })
 
-  const schemaContent = config.db.toSchemaFile(config)
-  const lontarDir = path.resolve(cwd, '.lontar')
-  fs.mkdirSync(lontarDir, { recursive: true })
-
-  const schemaPath = path.resolve(lontarDir, 'schema.ts')
-  fs.writeFileSync(schemaPath, schemaContent, 'utf-8')
-
   const migrationsDir = resolveMigrationsDir(cwd, config.db, options.migrationsDir)
   fs.mkdirSync(migrationsDir, { recursive: true })
-  const bin = findDrizzleKitBin(cwd)
-
-  const outDir = path.relative(cwd, migrationsDir) || 'migrations'
-  const schemaRel = path.relative(cwd, schemaPath)
-
-  const dialect =
-    config.db.dialect ?? (config.db.name === 'postgres' ? 'postgresql' : config.db.name)
-  const args: string[] = ['generate', '--dialect', dialect, '--schema', schemaRel, '--out', outDir]
-  if (options.name) {
-    args.push('--name', options.name)
-  }
 
   const beforeFiles = getMigrationSqlFiles(migrationsDir)
   const prep = prepareSnapshotForGenerate(migrationsDir, config)
 
   try {
-    executeDrizzleKit(bin, args, cwd)
+    runDrizzleGenerate(
+      { cwd, config, schemaDir: path.resolve(cwd, '.lontar'), outDir: migrationsDir },
+      options.name,
+    )
   } finally {
     if (prep.snapshotPath && prep.originalContent !== null) {
       fs.writeFileSync(prep.snapshotPath, prep.originalContent, 'utf-8')
     }
   }
 
-  processMigrationFiles(migrationsDir, beforeFiles, dialect, config.auth, prep.transitions)
+  processMigrationFiles(
+    migrationsDir,
+    beforeFiles,
+    getDialect(config),
+    config.auth,
+    prep.transitions,
+  )
 }

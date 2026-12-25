@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { createUser } from './commands/create-user'
+import { doctor } from './commands/doctor'
 import { generateTypesCommand } from './commands/generate-types'
 import { migrate } from './commands/migrate'
 import { migrateCreate } from './commands/migrate-create'
@@ -25,6 +26,7 @@ Commands:
   migrate:create   Generate a new SQL migration from config (--name <name>, --migrations-dir <path>)
   migrate          Run pending migrations against the database (--migrations-dir <path>)
   generate:types   Generate TypeScript types from config (--output <path>)
+  doctor           Check the project and print what to fix (--migrations-dir <path>, --types <path>)
   create-user      Create a new user with --email, --password, --name, and optional --role
 
 Options:
@@ -125,6 +127,16 @@ function parseGenerateTypesArgs(argv: string[]): { output?: string } {
   return { output }
 }
 
+function parseDoctorArgs(argv: string[]): { migrationsDir?: string; types?: string } {
+  let types: string | undefined
+  for (let i = 1; i < argv.length; i++) {
+    const match = parseNamedOption(argv, i, ['--types'])
+    if (match.value !== undefined) types = match.value
+    if (match.consumedNext) i++
+  }
+  return { ...parseMigrateArgs(argv), types }
+}
+
 const CREATE_USER_KEYS = ['email', 'password', 'name', 'role'] as const
 type CreateUserKey = (typeof CREATE_USER_KEYS)[number]
 
@@ -176,6 +188,12 @@ const COMMAND_HANDLERS: Record<string, CommandHandler> = {
   'generate:types': async (argv, globalOpts) => {
     const opts = parseGenerateTypesArgs(argv)
     await generateTypesCommand({ ...opts, envFile: globalOpts?.envFile })
+  },
+  doctor: async (argv, globalOpts) => {
+    const report = await doctor({ ...parseDoctorArgs(argv), envFile: globalOpts?.envFile })
+    if (report.problems > 0) process.exitCode = 1
+    // A database that does not answer keeps its connection attempt, and so the process, open.
+    if (report.timedOut) process.exit()
   },
   'create-user': async (argv, globalOpts) => {
     const opts = parseCreateUserArgs(argv)
