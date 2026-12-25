@@ -1191,6 +1191,46 @@ GET /api/globals/site-settings?locale=id
 POST /api/globals/site-settings/publish
 ```
 
+### Typed REST client
+
+> **Target API.** This section is the agreed spec from [ADR 0035](docs/adr/0035-rest-client.md). It lands with [#560](https://github.com/handi7/lontar-cms/issues/560) and [#561](https://github.com/handi7/lontar-cms/issues/561).
+
+`@lontar/client` calls the REST API from browsers, other apps and scripts. It has no dependencies and takes its types from `lontar generate:types`:
+
+```ts
+import { createClient } from '@lontar/client'
+import type { Config } from './lontar-types'
+
+const client = createClient<Config>({
+  url: 'https://example.com/api',
+  apiKey: process.env.LONTAR_API_KEY, // on a server only
+})
+
+const { docs, totalDocs } = await client.find('posts', {
+  where: { slug: { equals: 'hello' } },
+  sort: '-publishedAt',
+  depth: 1,
+  locale: 'id',
+})
+const post = await client.findByID('posts', 1) // null when it does not exist
+await client.create('posts', { title: 'Hello' }, { draft: true })
+await client.update('posts', 1, { title: 'Hello again' })
+await client.publish('posts', 1)
+await client.delete('posts', 1)
+const settings = await client.findGlobal('site-settings')
+```
+
+The methods have the names of the Local API, including the ones for versions (`findVersions`, `restoreVersion`) and globals (`updateGlobal`, `publishGlobal`). The server applies access control to every call.
+
+- **Uploads**: `await client.create('media', { alt: 'A palm leaf' }, { file })`, with a `File` or a `Blob`.
+- **In the browser**, leave out `apiKey`. The session cookie is sent on the same origin; for another origin set `credentials: 'include'`. `client.auth.signIn({ email, password })`, `client.auth.signOut()` and `client.auth.me()` manage the session.
+- **For a visitor's request on a server**, pass `headers` as a function that returns the cookie to forward.
+- **Custom endpoints**: `await client.request<{ pending: number }>('/stats/pending')`.
+- **Errors**: a failed response throws `LontarApiError` with `status`, `message`, `issues` and `retryAfter`.
+- **Per call**: `signal`, `headers`, and `fetchOptions` for `fetch` settings such as Next.js's `next: { revalidate: 60 }`.
+
+The client does not cache or retry. In an app that does not have `@lontar/core` installed, generate the types with `lontar generate:types --client --output <path>`, which leaves out the part that extends `@lontar/core`.
+
 ### OpenAPI document
 
 > **Target API.** This section is the agreed spec from [ADR 0034](docs/adr/0034-openapi-document.md). It lands with [#558](https://github.com/handi7/lontar-cms/issues/558) and [#559](https://github.com/handi7/lontar-cms/issues/559).

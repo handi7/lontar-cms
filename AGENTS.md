@@ -288,7 +288,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
 
 - [ ] **M14: DX & adoption** (tracking in #518)
   - [x] #551 `docs: ADR 0034 and API for the OpenAPI document` (done)
-  - [ ] #552 `docs: ADR 0035 and API for @lontar/client`
+  - [x] #552 `docs: ADR 0035 and API for @lontar/client` (done)
   - [ ] #553 `docs: ADR 0036 and API for framework adapters`
   - [ ] #554 `docs: ADR 0037 and API for create-lontar-app and lontar doctor`
   - [ ] #555 `docs: ADR 0038 for the docs site`
