@@ -1,5 +1,5 @@
 import type { CollectionConfig, Config, GlobalConfig, RelationshipField } from '@lontar/core'
-import { detectColumnTransition } from './migrate-localization'
+import { findLocaleVariantColumns } from './migrate-localization'
 import {
   collectStoredFields,
   escapeRegex,
@@ -25,6 +25,8 @@ export interface ListTransition {
   table: string
   column: string
   valueType: 'text' | 'number'
+  /** Whether a `number` field only accepts whole numbers. */
+  integer: boolean
   required: boolean
 }
 
@@ -73,7 +75,6 @@ interface EntityContext {
   table: DrizzleSnapshotTable
   snapshot: DrizzleSnapshot
   locales: string[]
-  defaultLocale?: string
   columnNames: ReadonlySet<string>
 }
 
@@ -107,17 +108,28 @@ function getSnapshotPaths(stored: StoredField, ctx: EntityContext): string[][] {
   return [path, ...localized]
 }
 
-/** Finds a pending `localized` change for `column`, which can't be combined with a shape change. */
-function findLocalizationChange(column: string, stored: StoredField, ctx: EntityContext) {
-  return detectColumnTransition(
-    ctx.slug,
-    column,
-    { type: stored.field.type, localized: isLocalized(stored, ctx) },
-    ctx.table,
-    ctx.defaultLocale,
-    ctx.locales,
-    ctx.columnNames,
+/**
+ * Whether `localized` changes on a field that still has its old shape, which can't be combined
+ * with a shape change. `column` is where the old shape lives and `isOldShape` checks its type.
+ *
+ * A name alone proves little: `author_id` can be the Indonesian `author` or an unrelated field.
+ * So a removed field only counts as localized if more than one of its locales is stored, unless
+ * the project has a single locale.
+ */
+function changesLocalized(
+  column: string,
+  stored: StoredField,
+  ctx: EntityContext,
+  isOldShape: (columnType: string) => boolean,
+): boolean {
+  const { columns } = ctx.table
+  const existing = columns[column]
+  if (isLocalized(stored, ctx)) return Boolean(existing && isOldShape(existing.type))
+  if (existing) return false
+  const variants = findLocaleVariantColumns(ctx.table, column, ctx.locales).filter(
+    (name) => !ctx.columnNames.has(name) && isOldShape(columns[name]!.type),
   )
+  return variants.length >= (ctx.locales.length === 1 ? 1 : 2)
 }
 
 function rejectCombinedChange(stored: StoredField, ctx: EntityContext, option: string): never {
@@ -144,8 +156,8 @@ function detectLists(stored: StoredField, ctx: EntityContext): ListTransition[] 
   const { type: valueType } = field
   const hasMany = Boolean(field.hasMany)
 
-  const pending = findLocalizationChange(column, stored, ctx)
-  if (pending?.columnType && getListChange(pending.columnType, valueType, hasMany)) {
+  const isOldShape = (type: string) => getListChange(type, valueType, hasMany) !== null
+  if (changesLocalized(column, stored, ctx, isOldShape)) {
     rejectCombinedChange(stored, ctx, 'hasMany')
   }
 
@@ -155,7 +167,8 @@ function detectLists(stored: StoredField, ctx: EntityContext): ListTransition[] 
     const type = existing && getListChange(existing.type, valueType, hasMany)
     if (!type) return []
     const required = Boolean(field.required) && !suffix
-    return [{ type, table: ctx.slug, column: name, valueType, required }]
+    const integer = field.type === 'number' && Boolean(field.integer)
+    return [{ type, table: ctx.slug, column: name, valueType, integer, required }]
   })
 }
 
@@ -169,8 +182,9 @@ function detectPolymorphic(stored: StoredField, ctx: EntityContext): Polymorphic
   const toPolymorphic = isSinglePolymorphic(field)
 
   // The column that only exists while the field has its previous shape.
-  const previous = toPolymorphic ? column : `${column}__id`
-  if (findLocalizationChange(previous, stored, ctx)) {
+  const [previous, current] = toPolymorphic ? [column, `${column}__id`] : [`${column}__id`, column]
+  if (ctx.table.columns[current]) return []
+  if (changesLocalized(previous, stored, ctx, (type) => NUMERIC_TYPE.test(type))) {
     rejectCombinedChange(stored, ctx, 'relationTo')
   }
 
@@ -228,7 +242,7 @@ function detectField(
   if (first && versionsTable) {
     const change: SnapshotChange =
       'valueType' in first
-        ? { type: first.type, valueType: first.valueType }
+        ? { type: first.type, valueType: first.valueType, integer: first.integer }
         : { type: first.type, target: first.target }
     versions.push({ table: versionsTable, paths: getSnapshotPaths(stored, ctx), change })
   }
@@ -255,7 +269,6 @@ export function detectFieldTransitions(
       table,
       snapshot,
       locales: getConfiguredLocales(config),
-      defaultLocale: config.localization?.defaultLocale,
       columnNames: new Set(storedFields.map((f) => f.column)),
     }
     const versionsName = `${entity.slug}_versions`
@@ -387,7 +400,8 @@ export function applyFieldMigrationStatements(
   const versions = transitions.versions.flatMap((t) =>
     buildSnapshotStatements(dialect, t.table, t.paths, t.change),
   )
-  return { sql: joinStatements([...leading, ...statements, ...versions]), applied: true }
+  const checks = dialect.checkRequired(transitions)
+  return { sql: joinStatements([...checks, ...leading, ...statements, ...versions]), applied: true }
 }
 
 function listWarnings(trans: ListTransition, dialect: SqlDialect): string[] {
@@ -395,7 +409,7 @@ function listWarnings(trans: ListTransition, dialect: SqlDialect): string[] {
   const name = `${trans.table}.${trans.column}`
   const warnings = [
     `Migration turns the list in "${name}" into a single value and keeps only the first entry. ` +
-      `Rows that lose entries: ${dialect.countLongLists(trans)}`,
+      `Other JSON content is kept as text. Rows that lose entries: ${dialect.countLongLists(trans)}`,
   ]
   if (trans.required) {
     warnings.push(

@@ -1,4 +1,5 @@
 import type {
+  FieldTransitions,
   JunctionShapeTransition,
   ListTransition,
   PolymorphicTransition,
@@ -6,7 +7,7 @@ import type {
 
 /** How a field's value changes inside the JSON documents of a `_versions` table. */
 export type SnapshotChange =
-  | { type: ListTransition['type']; valueType: 'text' | 'number' }
+  | ({ type: ListTransition['type'] } & Pick<ListTransition, 'valueType' | 'integer'>)
   | { type: PolymorphicTransition['type'] | JunctionShapeTransition['type']; target: string }
 
 interface SnapshotUpdate {
@@ -15,6 +16,8 @@ interface SnapshotUpdate {
 }
 
 export interface SqlDialect {
+  /** Statements that stop the migration before it changes anything if a required value is missing. */
+  checkRequired(transitions: FieldTransitions): string[]
   /** Regex parts around the column name in drizzle-kit's statement for a new column type. */
   typeChange: { action: string; rest: string }
   parseChangedType(statement: string): string
@@ -31,7 +34,13 @@ export interface SqlDialect {
   countLongLists(trans: ListTransition): string
   countEmptyLists(trans: ListTransition): string
   countOtherTargets(table: string, column: string, target: string): string
-  updateSnapshot(table: string, path: readonly string[], change: SnapshotChange): string
+  /** `mayHoldLocales` is set where a localized field can hold a dictionary instead of its value. */
+  updateSnapshot(
+    table: string,
+    path: readonly string[],
+    change: SnapshotChange,
+    mayHoldLocales: boolean,
+  ): string
 }
 
 function str(value: string): string {
@@ -42,6 +51,9 @@ function assumedTargetComment(target: string): string {
   return `-- Assumes existing references point to ${str(target)}, the first entry in relationTo.\n`
 }
 
+/** Drafts can hold text that isn't a number. It is cleared, since it can't be converted. */
+const NUMBER_PATTERN = "'^[-+]{0,1}[0-9]+([.][0-9]+){0,1}([eE][-+]{0,1}[0-9]+){0,1}$'"
+
 // MySQL
 
 const my = (name: string) => `\`${name}\``
@@ -49,40 +61,74 @@ const my = (name: string) => `\`${name}\``
 /** `updatedAt` has ON UPDATE CURRENT_TIMESTAMP, so a backfill must set it to itself. */
 const KEEP_UPDATED_AT = '`updatedAt` = `updatedAt`'
 
+const MYSQL_NUMBERS = "('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')"
+const MYSQL_SCALARS = "('STRING', 'INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')"
+
+/** An empty text becomes an empty list, because the items of a list can't be empty. */
+function mysqlTextToList(text: string): string {
+  return `IF(${text} = '', JSON_ARRAY(), JSON_ARRAY(${text}))`
+}
+
+/**
+ * The first entry of a list as text. The migration history doesn't say whether a JSON column held
+ * a list or other JSON, so anything that isn't a list of plain values keeps its content as text.
+ */
+function mysqlListToText(json: string, first: string): string {
+  const emptyList = `JSON_TYPE(${json}) = 'ARRAY' AND JSON_LENGTH(${json}) = 0`
+  const plainList = `JSON_TYPE(${json}) = 'ARRAY' AND JSON_TYPE(${first}) IN ${MYSQL_SCALARS}`
+  return `CASE WHEN JSON_TYPE(${json}) = 'NULL' OR (${emptyList}) THEN NULL WHEN ${plainList} THEN JSON_UNQUOTE(${first}) ELSE JSON_UNQUOTE(${json}) END`
+}
+
 function mysqlListValue({ type, column, valueType }: ListTransition): string {
   const col = my(column)
-  if (type === 'to-list') {
-    return `JSON_ARRAY(${valueType === 'text' ? `CAST(${col} AS CHAR)` : col})`
-  }
-  // A JSON column that held something other than a list keeps its content as text.
-  return `IF(JSON_TYPE(${col}) = 'NULL', NULL, JSON_UNQUOTE(IF(JSON_TYPE(${col}) = 'ARRAY', JSON_EXTRACT(${col}, '$[0]'), ${col})))`
+  if (type === 'from-list') return mysqlListToText(col, `JSON_EXTRACT(${col}, '$[0]')`)
+  return valueType === 'text' ? mysqlTextToList(`CAST(${col} AS CHAR)`) : `JSON_ARRAY(${col})`
 }
 
 function mysqlPath(path: readonly string[], rest = ''): string {
   return str(`$${path.map((key) => `."${key}"`).join('')}${rest}`)
 }
 
-const MYSQL_NUMBERS = "('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')"
-const MYSQL_SCALARS = "('STRING', 'INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL')"
-
 /** Rebuilds a JSON list in its original order. JSON_ARRAYAGG doesn't guarantee one. */
 function mysqlRebuildList(value: string, item: string, columns: string, where = ''): string {
   return `(SELECT CAST(CONCAT('[', COALESCE(GROUP_CONCAT(${item} ORDER BY j.ord SEPARATOR ','), ''), ']') AS JSON) FROM JSON_TABLE(${value}, '$[*]' COLUMNS (ord FOR ORDINALITY, ${columns})) AS j${where})`
 }
 
-function mysqlSnapshotUpdate(path: readonly string[], change: SnapshotChange): SnapshotUpdate {
+function mysqlListToNumber(first: string, integer: boolean): string {
+  const text = `JSON_UNQUOTE(${first})`
+  // Rounds halves away from zero, like the conversion of the column itself.
+  const number = integer
+    ? `CAST(ROUND(CAST(${text} AS DECIMAL(65, 30))) AS SIGNED)`
+    : `(${text} + 0e0)`
+  return `IF(${text} REGEXP ${NUMBER_PATTERN}, CAST(${number} AS JSON), CAST('null' AS JSON))`
+}
+
+function mysqlSnapshotUpdate(
+  path: readonly string[],
+  change: SnapshotChange,
+  mayHoldLocales: boolean,
+): SnapshotUpdate {
   const at = (rest = '') => `JSON_EXTRACT(\`snapshot\`, ${mysqlPath(path, rest)})`
   const typeOf = (rest = '') => `JSON_TYPE(${at(rest)})`
   switch (change.type) {
     case 'to-list':
       return {
-        value: `JSON_ARRAY(${change.valueType === 'text' ? `JSON_UNQUOTE(${at()})` : at()})`,
+        value:
+          change.valueType === 'text'
+            ? mysqlTextToList(`JSON_UNQUOTE(${at()})`)
+            : `JSON_ARRAY(${at()})`,
         where: `${typeOf()} IN ${MYSQL_SCALARS}`,
       }
     case 'from-list':
+      if (change.valueType === 'number') {
+        return {
+          value: mysqlListToNumber(at('[0]'), change.integer),
+          where: `${typeOf()} = 'ARRAY'`,
+        }
+      }
       return {
-        value: `COALESCE(${at('[0]')}, CAST('null' AS JSON))`,
-        where: `${typeOf()} = 'ARRAY'`,
+        value: `COALESCE(CAST(JSON_QUOTE(${mysqlListToText(at(), at('[0]'))}) AS JSON), CAST('null' AS JSON))`,
+        where: `${typeOf()} ${mayHoldLocales ? "= 'ARRAY'" : "<> 'NULL'"}`,
       }
     case 'to-polymorphic':
       return {
@@ -116,7 +162,34 @@ function mysqlSnapshotUpdate(path: readonly string[], change: SnapshotChange): S
   }
 }
 
+const MYSQL_CHECK = '`_lontar_check`'
+
 const mysql: SqlDialect = {
+  // MySQL can't roll back ALTER TABLE. Without this check, NOT NULL would only fail after the old
+  // columns are gone. The CHECK constraint makes the INSERT fail while nothing has changed yet.
+  checkRequired({ lists, polymorphic }) {
+    const conditions = [
+      ...lists
+        .filter((t) => t.required)
+        .map((t) => ({ table: t.table, isMissing: `${mysqlListValue(t)} IS NULL` })),
+      ...polymorphic
+        .filter((t) => t.required && t.type === 'from-polymorphic')
+        .map((t) => ({
+          table: t.table,
+          isMissing: `${my(t.idColumn)} IS NULL OR NOT (${my(t.relationColumn)} <=> ${str(t.target)})`,
+        })),
+    ]
+    if (conditions.length === 0) return []
+    return [
+      `DROP TABLE IF EXISTS ${MYSQL_CHECK};`,
+      `CREATE TABLE ${MYSQL_CHECK} (\`missing\` int, CONSTRAINT \`_lontar_required_values_missing\` CHECK (\`missing\` = 0));`,
+      ...conditions.map(
+        ({ table, isMissing }) =>
+          `INSERT INTO ${MYSQL_CHECK} SELECT COUNT(*) FROM ${my(table)} WHERE ${isMissing};`,
+      ),
+      `DROP TABLE ${MYSQL_CHECK};`,
+    ]
+  },
   typeChange: { action: 'MODIFY\\s+COLUMN', rest: '' },
   parseChangedType(statement) {
     return /MODIFY\s+COLUMN\s+`[^`]+`\s+(.+?)(?:\s+NOT\s+NULL|\s+DEFAULT|;|$)/i.exec(statement)![1]!
@@ -170,7 +243,8 @@ const mysql: SqlDialect = {
     return `DELETE FROM ${my(table)} WHERE \`relation_to\` <> ${str(target)};`
   },
   countLongLists({ table, column }) {
-    return `SELECT COUNT(*) FROM ${my(table)} WHERE JSON_EXTRACT(${my(column)}, '$[1]') IS NOT NULL;`
+    const col = my(column)
+    return `SELECT COUNT(*) FROM ${my(table)} WHERE JSON_EXTRACT(${col}, '$[1]') IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(${col}, '$[0]')) IN ${MYSQL_SCALARS};`
   },
   countEmptyLists({ table, column }) {
     return `SELECT COUNT(*) FROM ${my(table)} WHERE JSON_EXTRACT(${my(column)}, '$[0]') IS NULL;`
@@ -178,8 +252,8 @@ const mysql: SqlDialect = {
   countOtherTargets(table, column, target) {
     return `SELECT COUNT(*) FROM ${my(table)} WHERE ${my(column)} <> ${str(target)};`
   },
-  updateSnapshot(table, path, change) {
-    const { value, where } = mysqlSnapshotUpdate(path, change)
+  updateSnapshot(table, path, change, mayHoldLocales) {
+    const { value, where } = mysqlSnapshotUpdate(path, change, mayHoldLocales)
     // GROUP_CONCAT stops at 1024 bytes by default, which would cut long lists short.
     const hint = value.includes('GROUP_CONCAT')
       ? '/*+ SET_VAR(group_concat_max_len = 16777216) */ '
@@ -192,33 +266,63 @@ const mysql: SqlDialect = {
 
 const pg = (name: string) => `"${name}"`
 
+/** An empty text becomes an empty list, because the items of a list can't be empty. */
+function postgresTextToList(text: string): string {
+  return `CASE WHEN ${text} = '' THEN '[]'::jsonb ELSE jsonb_build_array(${text}) END`
+}
+
+/** The first entry of a list as text. See `mysqlListToText` for JSON that isn't a list. */
+function postgresListToText(json: string): string {
+  const plainList = `jsonb_typeof(${json}) = 'array' AND jsonb_typeof(${json}->0) IN ('string', 'number')`
+  return `CASE WHEN ${json} = '[]'::jsonb THEN NULL WHEN ${plainList} THEN ${json}->>0 ELSE ${json}#>>'{}' END`
+}
+
 function postgresListValue({ type, column, valueType }: ListTransition, columnType: string) {
   const col = pg(column)
   if (type === 'to-list') {
-    const value = valueType === 'text' ? `${col}::text` : col
-    return `CASE WHEN ${col} IS NULL THEN NULL ELSE jsonb_build_array(${value}) END`
+    const list =
+      valueType === 'text' ? postgresTextToList(`${col}::text`) : `jsonb_build_array(${col})`
+    return `CASE WHEN ${col} IS NULL THEN NULL ELSE ${list} END`
   }
-  // A JSON column that held something other than a list keeps its content as text.
-  const first = `CASE WHEN jsonb_typeof(${col}) = 'array' THEN ${col}->>0 ELSE ${col}#>>'{}' END`
+  const text = postgresListToText(col)
   if (valueType === 'number') {
-    return `(${first})::${columnType === 'integer' ? 'numeric::integer' : columnType}`
+    return `(${text})::${columnType === 'integer' ? 'numeric::integer' : columnType}`
   }
   // No cast to varchar(n) here: an explicit one cuts long text short instead of failing.
-  return first
+  return text
 }
 
-function postgresSnapshotUpdate(path: readonly string[], change: SnapshotChange): SnapshotUpdate {
+function postgresListToNumber(json: string, integer: boolean): string {
+  const text = `(${json}->>0)`
+  const number = integer ? `round(${text}::numeric)` : `${text}::numeric`
+  return `CASE WHEN ${text} ~ ${NUMBER_PATTERN} THEN to_jsonb(${number}) ELSE 'null'::jsonb END`
+}
+
+function postgresSnapshotUpdate(
+  path: readonly string[],
+  change: SnapshotChange,
+  mayHoldLocales: boolean,
+): SnapshotUpdate {
   const value = `("snapshot" #> ${postgresPath(path)})`
   switch (change.type) {
     case 'to-list':
       return {
-        value: `jsonb_build_array(${change.valueType === 'text' ? `${value} #>> '{}'` : value})`,
+        value:
+          change.valueType === 'text'
+            ? postgresTextToList(`(${value} #>> '{}')`)
+            : `jsonb_build_array(${value})`,
         where: `jsonb_typeof(${value}) IN ('string', 'number')`,
       }
     case 'from-list':
+      if (change.valueType === 'number') {
+        return {
+          value: postgresListToNumber(value, change.integer),
+          where: `jsonb_typeof(${value}) = 'array'`,
+        }
+      }
       return {
-        value: `COALESCE(${value}->0, 'null'::jsonb)`,
-        where: `jsonb_typeof(${value}) = 'array'`,
+        value: `COALESCE(to_jsonb(${postgresListToText(value)}), 'null'::jsonb)`,
+        where: `jsonb_typeof(${value}) ${mayHoldLocales ? "= 'array'" : "<> 'null'"}`,
       }
     case 'to-polymorphic':
       return {
@@ -248,6 +352,10 @@ function postgresPath(path: readonly string[]): string {
 }
 
 const postgres: SqlDialect = {
+  // Migrations run in a transaction, so a failing NOT NULL undoes everything.
+  checkRequired() {
+    return []
+  },
   typeChange: { action: 'ALTER\\s+COLUMN', rest: 'SET\\s+DATA\\s+TYPE' },
   parseChangedType(statement) {
     return /SET\s+DATA\s+TYPE\s+(.+?);?$/i.exec(statement)![1]!
@@ -293,7 +401,7 @@ const postgres: SqlDialect = {
     return `DELETE FROM ${pg(table)} WHERE "relation_to" <> ${str(target)};`
   },
   countLongLists({ table, column }) {
-    return `SELECT COUNT(*) FROM ${pg(table)} WHERE ${pg(column)}->1 IS NOT NULL;`
+    return `SELECT COUNT(*) FROM ${pg(table)} WHERE ${pg(column)}->1 IS NOT NULL AND jsonb_typeof(${pg(column)}->0) IN ('string', 'number');`
   },
   countEmptyLists({ table, column }) {
     return `SELECT COUNT(*) FROM ${pg(table)} WHERE ${pg(column)}->0 IS NULL;`
@@ -301,8 +409,8 @@ const postgres: SqlDialect = {
   countOtherTargets(table, column, target) {
     return `SELECT COUNT(*) FROM ${pg(table)} WHERE ${pg(column)} <> ${str(target)};`
   },
-  updateSnapshot(table, path, change) {
-    const { value, where } = postgresSnapshotUpdate(path, change)
+  updateSnapshot(table, path, change, mayHoldLocales) {
+    const { value, where } = postgresSnapshotUpdate(path, change, mayHoldLocales)
     return `UPDATE ${pg(table)} SET "snapshot" = jsonb_set("snapshot", ${postgresPath(path)}, ${value}) WHERE ${where};`
   },
 }
@@ -317,5 +425,8 @@ export function buildSnapshotStatements(
   paths: readonly string[][],
   change: SnapshotChange,
 ): string[] {
-  return paths.map((path) => dialect.updateSnapshot(table, path, change))
+  // A localized field has more than one path, and the first one is where its dictionary sits.
+  return paths.map((path, i) =>
+    dialect.updateSnapshot(table, path, change, i === 0 && paths.length > 1),
+  )
 }

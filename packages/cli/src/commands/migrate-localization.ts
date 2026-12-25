@@ -74,7 +74,7 @@ const LOCALE_SUFFIX_REGEX = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,4})?$/
  * With localization configured, the code must be a configured one; when it was removed
  * entirely there is nothing to compare with, so any well-formed locale code is accepted.
  */
-function findLocaleVariantColumns(
+export function findLocaleVariantColumns(
   table: DrizzleSnapshotTable,
   colName: string,
   configuredLocales: readonly string[],

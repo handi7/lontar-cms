@@ -33,6 +33,8 @@ interface Project {
   configure(postFields: string): void
   /** Runs migrate:create and returns the SQL files it added. */
   create(): Promise<string[]>
+  /** Applies the migrations that are pending. */
+  migrate(): Promise<void>
   /** Runs migrate:create and migrate. */
   apply(): Promise<void>
   use<T>(run: (lontar: LontarClient) => Promise<T>): Promise<T>
@@ -88,9 +90,10 @@ export default defineConfig({
         .filter((file) => !before.has(file))
         .map((file) => fs.readFileSync(path.join(migrationsDir, file), 'utf-8'))
     },
+    migrate: () => migrate({ cwd }),
     async apply() {
       expect(await project.create()).toHaveLength(1)
-      await migrate({ cwd })
+      await project.migrate()
     },
     async use(run) {
       const config = await loadConfig(cwd)
@@ -264,6 +267,112 @@ for (const dialect of DIALECTS) {
           // New rows get the default of the current shape.
           const created = await lontar.create('posts', { tags: 'new', reviewer: 1 })
           expect(created).toMatchObject({ tags: 'new', label: 'plain' })
+        })
+      },
+      MIGRATION_TEST_TIMEOUT_MS,
+    )
+
+    it(
+      'changes nothing when a required value would be missing, and works once the rows are fixed',
+      async () => {
+        const before = `
+          title: f.text(),
+          tags: f.text({ hasMany: true }),
+          owner: f.relationship({ relationTo: ['authors', 'teams'], required: true }),`
+        const after = `
+          title: f.text(),
+          tags: f.text({ required: true }),
+          owner: f.relationship({ relationTo: 'authors', required: true }),`
+
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        vi.spyOn(console, 'log').mockImplementation(() => {})
+        const project = await createProject(dialect)
+        project.configure(before)
+        await project.apply()
+        await project.use(async (lontar) => {
+          await seedTargets(lontar)
+          await lontar.create('posts', { tags: ['a', 'b'], owner: author(2), _status: 'published' })
+          await lontar.create('posts', { tags: ['c'], owner: team(1), _status: 'published' })
+          await lontar.create('posts', { tags: [], owner: author(1), _status: 'published' })
+        })
+
+        project.configure(after)
+        expect(await project.create()).toHaveLength(1)
+        await expect(project.migrate()).rejects.toThrow()
+
+        project.configure(before)
+        await project.use(async (lontar) => {
+          expect(await read(lontar, 1)).toMatchObject({ tags: ['a', 'b'], owner: author(2) })
+          expect(await read(lontar, 2)).toMatchObject({ tags: ['c'], owner: team(1) })
+          await lontar.update('posts', 2, { owner: author(3), _status: 'published' })
+        })
+        project.configure(after)
+        await expect(project.migrate()).rejects.toThrow()
+
+        project.configure(before)
+        await project.use((lontar) =>
+          lontar.update('posts', 3, { tags: ['fixed'], _status: 'published' }),
+        )
+        project.configure(after)
+        await project.migrate()
+        await project.use(async (lontar) => {
+          expect(await read(lontar, 1)).toMatchObject({ tags: 'a', owner: 2 })
+          expect(await read(lontar, 2)).toMatchObject({ tags: 'c', owner: 3 })
+          expect(await read(lontar, 3)).toMatchObject({ tags: 'fixed', owner: 1 })
+        })
+      },
+      MIGRATION_TEST_TIMEOUT_MS,
+    )
+
+    it(
+      'converts drafts to the new value type and keeps JSON that is not a list',
+      async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const project = await createProject(dialect)
+        project.configure(`
+          title: f.text(),
+          note: f.text(),
+          label: f.number({ hasMany: true }),
+          count: f.text({ hasMany: true }),
+          score: f.number({ hasMany: true }),
+          rows: f.json(),
+          meta: f.json(),`)
+        await project.apply()
+        const rows = [{ a: 1 }, { b: 2 }]
+        const meta = { deep: { x: 'y' } }
+        await project.use(async (lontar) => {
+          const published = { note: '', label: [1.5, 2], count: ['12'], score: [2.5], rows, meta }
+          await lontar.create('posts', { ...published, _status: 'published' })
+          await lontar.update('posts', 1, {
+            data: { label: [4.5], count: ['-7.25', '1'], score: [4.5], title: 'Pending' },
+            draft: true,
+          })
+          await lontar.create('posts', { note: 'x', _status: 'published' })
+          await lontar.update('posts', 2, { data: { count: ['many'] }, draft: true })
+        })
+
+        project.configure(`
+          title: f.text(),
+          note: f.text({ hasMany: true }),
+          label: f.text(),
+          count: f.number(),
+          score: f.number({ integer: true }),
+          rows: f.text(),
+          meta: f.text(),`)
+        await project.apply()
+        await project.use(async (lontar) => {
+          const live = await read(lontar, 1)
+          expect(live).toMatchObject({ note: [], label: '1.5', count: 12, score: 3 })
+          expect(JSON.parse(live['rows'] as string)).toEqual(rows)
+          expect(JSON.parse(live['meta'] as string)).toEqual(meta)
+
+          await lontar.publish('posts', 1)
+          const doc = await read(lontar, 1)
+          expect(doc).toMatchObject({ title: 'Pending', note: [], label: '4.5', count: -7.25 })
+          expect(doc['score']).toBe(5)
+          expect(JSON.parse(doc['rows'] as string)).toEqual(rows)
+          expect(JSON.parse(doc['meta'] as string)).toEqual(meta)
+          expect(await read(lontar, 2, { draft: true })).toMatchObject({ note: ['x'], count: null })
         })
       },
       MIGRATION_TEST_TIMEOUT_MS,

@@ -771,10 +771,11 @@ When enabling localization or toggling the `localized` option on fields with exi
 
 `lontar migrate:create` also converts existing values when a field changes shape. Review the generated SQL, and any warnings the command prints, before you run `lontar migrate`:
 
-- **`hasMany` on `text` and `number`**: Turning it on wraps each value in a list (`'hello'` becomes `['hello']`). Turning it off keeps the first entry, and warns that the others are dropped.
+- **`hasMany` on `text` and `number`**: Turning it on wraps each value in a list (`'hello'` becomes `['hello']`, and an empty text becomes `[]`). Turning it off keeps the first entry, and warns that the others are dropped. JSON that isn't a list of plain values, for example from a former `json` field, is kept as text.
 - **Single-target to polymorphic relationships**: Existing references are assigned to the **first** collection in `relationTo`, because the previous target isn't recorded in the migration history. Put the old target first (`relationTo: ['authors', 'organizations']`), or edit the SQL.
 - **Polymorphic to single-target relationships**: References to the remaining collection are kept, the others are removed, and the command warns about it.
-- **Drafts and version history**: Snapshots in `_versions` tables are converted in the same migration, so pending drafts can still be published.
+- **Drafts and version history**: Snapshots in `_versions` tables are converted in the same migration, so pending drafts can still be published. Text in a draft that can't become a number is cleared.
+- **Required fields**: If a row would end up without a required value, `lontar migrate` stops before it converts anything. Fix the rows that the warning's query counts, then run it again.
 - **Layout fields**: Wrapping fields in `tabs`, `row` or `collapsible`, or unwrapping them, needs no migration.
 
 Some changes need manual work:
