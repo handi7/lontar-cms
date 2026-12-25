@@ -1303,8 +1303,6 @@ POST /api/globals/site-settings/publish
 
 ### Typed REST client
 
-> **Target API.** Publishing, versions, uploads, `client.auth` and `client.request` are the agreed spec from [ADR 0035](docs/adr/0035-rest-client.md). They land with [#561](https://github.com/handi7/lontar-cms/issues/561). The rest of this section works today.
-
 `@lontar/client` calls the REST API from browsers, other apps and scripts. It has no dependencies and takes its types from `lontar generate:types`:
 
 ```ts
@@ -1332,7 +1330,7 @@ const settings = await client.findGlobal('site-settings')
 
 The methods have the names of the Local API, including the ones for versions (`findVersions`, `restoreVersion`) and globals (`updateGlobal`, `publishGlobal`). The server applies access control to every call.
 
-- **Uploads**: `await client.create('media', { alt: 'A palm leaf' }, { file })`, with a `File` or a `Blob`.
+- **Uploads**: `await client.create('media', { alt: 'A palm leaf' }, { file })`, with a `File`, or a `Blob` and its `filename`.
 - **In the browser**, leave out `apiKey`. The session cookie is sent on the same origin; for another origin set `credentials: 'include'`. `client.auth.signIn({ email, password })`, `client.auth.signOut()` and `client.auth.me()` manage the session.
 - **For a visitor's request on a server**, pass `headers` as a function that returns the cookie to forward.
 - **Custom endpoints**: `await client.request<{ pending: number }>('/stats/pending')`.

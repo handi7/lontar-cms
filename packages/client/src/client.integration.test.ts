@@ -40,6 +40,11 @@ if (process.env.CI && databases.some((database) => !database.available)) {
   throw new Error('A database is not reachable in CI. Integration tests cannot run.')
 }
 
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+)
+
 const withoutFormatting = (source: string) => source.replace(/[\s;,'"|()]+/g, '')
 
 describe('the generated types in __fixtures__', () => {
@@ -60,6 +65,7 @@ describe.each(databases.filter((database) => database.available))(
     let tempDir: string
     let client: LontarClient<Config>
     let visitor: LontarClient<Config>
+    let app: ReturnType<typeof createLontar>
 
     beforeAll(async () => {
       testDb = await setup()
@@ -73,7 +79,7 @@ describe.each(databases.filter((database) => database.available))(
       execFileSync(process.execPath, [findDrizzleKitBin(), 'generate', ...args])
       await adapter.migrate({ migrationsDir })
 
-      const app = createLontar(config, { baseURL: 'http://localhost:3000' })
+      app = createLontar(config, { baseURL: 'http://localhost:3000' })
       const user = await createUserWithCredential(app.auth, {
         email: 'admin@example.com',
         password: 'password-123',
@@ -157,6 +163,102 @@ describe.each(databases.filter((database) => database.available))(
     it('reads and writes globals', async () => {
       await client.updateGlobal('site-settings', { siteName: 'Lontar' })
       expect(await visitor.findGlobal('site-settings')).toMatchObject({ siteName: 'Lontar' })
+    })
+
+    it('publishes and restores versions of documents', async () => {
+      const { id } = await client.create('blog-posts', { title: 'First' }, { draft: true })
+      expect(await client.publish('blog-posts', id)).toMatchObject({ _status: 'published' })
+      await client.update('blog-posts', id, { title: 'Second' })
+      expect(await client.unpublish('blog-posts', id)).toMatchObject({ _status: 'draft' })
+
+      const history = await client.findVersions('blog-posts', id, { limit: 50 })
+      const first = history.docs.at(-1)!
+      expect(await client.findVersionByID('blog-posts', id, first.id)).toMatchObject({
+        parentId: id,
+        snapshot: { title: 'First' },
+      })
+      const restored = await client.restoreVersion('blog-posts', id, first.id, { draft: true })
+      expect(restored).toMatchObject({ title: 'First', _status: 'draft' })
+    })
+
+    it('publishes and restores versions of globals', async () => {
+      const slug = 'site-settings'
+      await client.updateGlobal(slug, { siteName: 'One' })
+      await client.updateGlobal(slug, { siteName: 'Two' }, { draft: true })
+      expect((await visitor.findGlobal(slug)).siteName).toBe('One')
+      expect((await client.publishGlobal(slug)).siteName).toBe('Two')
+      expect(await client.unpublishGlobal(slug)).toMatchObject({ _status: 'draft' })
+
+      const { docs } = await client.findGlobalVersions(slug, { limit: 50 })
+      const one = docs.find((version) => version.snapshot.siteName === 'One')!
+      expect((await client.findGlobalVersionByID(slug, one.id)).id).toBe(one.id)
+      const restored = await client.restoreGlobalVersion(slug, one.id, { draft: false })
+      expect(restored.siteName).toBe('One')
+    })
+
+    it('uploads files with every kind of field', async () => {
+      const data = {
+        alt: 'A dot',
+        year: 2026,
+        featured: true,
+        taken: '2026-01-02T00:00:00.000Z',
+        tags: ['a', 'b, c'],
+        place: [106.8, -6.2] as [number, number],
+        extra: { any: ['thing', 1] },
+        credit: { name: 'Ann' },
+        links: [{ id: 'x', url: 'https://example.com' }],
+      }
+      const file = new File([PNG], 'dot.png', { type: 'image/png' })
+      const created = await client.create('media', data, { file })
+      expect(created).toMatchObject({ ...data, mimeType: 'image/png', width: 1 })
+
+      const blob = new Blob([PNG], { type: 'image/png' })
+      const update = { alt: 'Another', year: null }
+      const replaced = await client.update('media', created.id, update, {
+        file: blob,
+        filename: 'other.png',
+      })
+      expect(replaced).toMatchObject({ ...data, ...update })
+      expect(replaced.filename).toContain('other')
+      expect(await client.update('media', created.id, { alt: 'Only data' })).toMatchObject({
+        alt: 'Only data',
+        filename: replaced.filename,
+      })
+    })
+
+    it('signs in and out', async () => {
+      let cookie = ''
+      const browser = createClient<Config>({
+        url: 'http://localhost:3000/api',
+        headers: () => ({ Origin: 'http://localhost:3000', ...(cookie ? { Cookie: cookie } : {}) }),
+        fetch: async (url, init) => {
+          const response = await app.request(url, init)
+          const set = response.headers.getSetCookie()
+          if (set.length > 0) cookie = set.map((value) => value.split(';')[0]).join('; ')
+          return response
+        },
+      })
+      expect(await browser.auth.me()).toBeNull()
+      const wrong = { email: 'admin@example.com', password: 'wrong-password' }
+      await expect(browser.auth.signIn(wrong)).rejects.toMatchObject({ status: 401 })
+
+      const user = await browser.auth.signIn({ ...wrong, password: 'password-123' })
+      expect(user).toMatchObject({ email: 'admin@example.com', role: 'admin' })
+      expect(await browser.auth.me()).toMatchObject({ id: user.id })
+      await browser.create('authors', { name: 'Signed in' })
+      await browser.auth.signOut()
+      expect(await browser.auth.me()).toBeNull()
+      expect(await client.auth.me()).toMatchObject({ id: user.id })
+    })
+
+    it('calls custom endpoints', async () => {
+      const result = await client.request<{ query: string; body: unknown }>('/echo', {
+        query: { q: 'a&b', none: undefined },
+        body: { a: 1 },
+      })
+      expect(result).toEqual({ query: 'a&b', body: { a: 1 } })
+      expect(await client.request('empty')).toBeUndefined()
+      await expect(visitor.request('/empty')).rejects.toMatchObject({ status: 401 })
     })
 
     it('throws the errors of the API', async () => {

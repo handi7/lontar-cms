@@ -133,6 +133,72 @@ export interface WriteOptions<T extends ClientTypes> extends LocaleOptions<T> {
   draft?: boolean
 }
 
+export interface SaveOptions<T extends ClientTypes> extends WriteOptions<T> {
+  /** The file for an upload collection. Its type is checked by the server. */
+  file?: Blob
+  /** The name of `file`. Needed for a `Blob`, since only a `File` has a name of its own. */
+  filename?: string
+}
+
+export interface PublishOptions<T extends ClientTypes> extends LocaleOptions<T> {
+  /** How many levels of relationships to populate in the returned document. Default: 0. */
+  depth?: number
+}
+
+export interface FindVersionsOptions<T extends ClientTypes> extends LocaleOptions<T> {
+  /** Default: newest first. */
+  sort?: string
+  limit?: number
+  page?: number
+}
+
+/** One entry of the version history. */
+export interface Version {
+  id: number
+  /** The ID of the document. */
+  parentId: number
+  versionNumber: number
+  /** The values of the document in this version. */
+  snapshot: DocumentData
+  _status: 'draft' | 'published'
+  autosave: boolean
+  createdAt: string
+  createdBy: string | null
+}
+
+export interface User {
+  id: string
+  name: string
+  email: string
+  emailVerified: boolean
+  image?: string | null
+  role?: string
+  [key: string]: unknown
+}
+
+export interface Credentials {
+  email: string
+  password: string
+  /** Keep the session after the browser closes. Default: true. */
+  rememberMe?: boolean
+}
+
+export interface AuthClient {
+  /** Starts a session. The browser stores its cookie. */
+  signIn(credentials: Credentials, options?: RequestOptions): Promise<User>
+  signOut(options?: RequestOptions): Promise<void>
+  /** The user of the session or API key, or `null`. */
+  me(options?: RequestOptions): Promise<User | null>
+}
+
+export interface CustomRequestOptions extends RequestOptions {
+  /** Default: `POST` with a `body`, `GET` without. */
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  query?: Record<string, string | number | boolean | null | undefined>
+  /** Sent as JSON, unless it is `FormData`. */
+  body?: unknown
+}
+
 export interface ClientOptions {
   /** Where the API is mounted, such as `https://example.com/api`, or `/api` in a browser. */
   url: string
@@ -159,14 +225,14 @@ export interface LontarClient<T extends ClientTypes = UntypedConfig> {
     options?: O,
   ): Promise<CollectionDoc<T, K, O> | null>
 
-  create<K extends CollectionSlug<T>, const O extends WriteOptions<T>>(
+  create<K extends CollectionSlug<T>, const O extends SaveOptions<T>>(
     collection: K,
     data: CollectionData<T, K, O>,
     options?: O,
   ): Promise<CollectionDoc<T, K, O>>
 
   /** Fields that are left out keep their value. */
-  update<K extends CollectionSlug<T>, const O extends WriteOptions<T>>(
+  update<K extends CollectionSlug<T>, const O extends SaveOptions<T>>(
     collection: K,
     id: number | string,
     data: CollectionData<T, K, O>,
@@ -191,4 +257,75 @@ export interface LontarClient<T extends ClientTypes = UntypedConfig> {
     data: GlobalData<T, K, O>,
     options?: O,
   ): Promise<GlobalDoc<T, K, O>>
+
+  /** Publishes the latest draft. */
+  publish<K extends CollectionSlug<T>, const O extends PublishOptions<T>>(
+    collection: K,
+    id: number | string,
+    options?: O,
+  ): Promise<CollectionDoc<T, K, O>>
+
+  /** Returns a published document to draft. */
+  unpublish<K extends CollectionSlug<T>, const O extends PublishOptions<T>>(
+    collection: K,
+    id: number | string,
+    options?: O,
+  ): Promise<CollectionDoc<T, K, O>>
+
+  findVersions(
+    collection: CollectionSlug<T>,
+    id: number | string,
+    options?: FindVersionsOptions<T>,
+  ): Promise<PaginatedDocs<Version>>
+
+  findVersionByID(
+    collection: CollectionSlug<T>,
+    id: number | string,
+    versionId: number | string,
+    options?: LocaleOptions<T>,
+  ): Promise<Version>
+
+  /** Makes an earlier version the current one. `draft` restores it without publishing. */
+  restoreVersion<K extends CollectionSlug<T>, const O extends WriteOptions<T>>(
+    collection: K,
+    id: number | string,
+    versionId: number | string,
+    options?: O,
+  ): Promise<CollectionDoc<T, K, O>>
+
+  publishGlobal<K extends GlobalSlug<T>, const O extends PublishOptions<T>>(
+    global: K,
+    options?: O,
+  ): Promise<GlobalDoc<T, K, O>>
+
+  unpublishGlobal<K extends GlobalSlug<T>, const O extends PublishOptions<T>>(
+    global: K,
+    options?: O,
+  ): Promise<GlobalDoc<T, K, O>>
+
+  findGlobalVersions(
+    global: GlobalSlug<T>,
+    options?: FindVersionsOptions<T>,
+  ): Promise<PaginatedDocs<Version>>
+
+  findGlobalVersionByID(
+    global: GlobalSlug<T>,
+    versionId: number | string,
+    options?: LocaleOptions<T>,
+  ): Promise<Version>
+
+  /** Makes an earlier version the current one. `draft` restores it without publishing. */
+  restoreGlobalVersion<K extends GlobalSlug<T>, const O extends WriteOptions<T>>(
+    global: K,
+    versionId: number | string,
+    options?: O,
+  ): Promise<GlobalDoc<T, K, O>>
+
+  readonly auth: AuthClient
+
+  /**
+   * Calls any other path of the API, such as a custom endpoint, with the same address, headers and
+   * errors. Resolves to `undefined` when the answer has no body.
+   */
+  request<R = unknown>(path: string, options?: CustomRequestOptions): Promise<R>
 }
