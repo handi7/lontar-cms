@@ -76,6 +76,7 @@ import type {
   VersionsConfig,
 } from './types'
 import { LontarConfigError } from './define-config'
+import { at } from './issues'
 import { validateActions } from './validate-actions'
 
 const MAX_DEFAULT_COLUMNS = 4
@@ -526,7 +527,7 @@ export function toClientGlobal(global: GlobalConfig): ClientGlobal {
   const fields = Object.entries(global.fields).map(([name, field]) => clientField(name, field))
   const versions = toClientVersions(global.versions)
   const actions = toClientActions(
-    `Global "${global.slug}"`,
+    at('globals', global.slug),
     global.admin?.actions,
     global.endpoints,
     true,
@@ -612,7 +613,7 @@ function clientAdmin(
     .filter((name) => name !== useAsTitle)
   const preview = admin.preview?.url ? { url: admin.preview.url } : undefined
   const actions = toClientActions(
-    `Collection "${collection.slug}"`,
+    at('collections', collection.slug),
     admin.actions,
     collection.endpoints,
     false,

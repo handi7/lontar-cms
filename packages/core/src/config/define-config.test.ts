@@ -38,7 +38,9 @@ describe('defineConfig', () => {
   })
 
   it('rejects a slug used twice', () => {
-    expect(issuesOf([notes(), notes()])).toEqual(['Collection slug "notes" is used twice.'])
+    expect(issuesOf([notes(), notes()])).toEqual([
+      'collections.notes.slug: Collection slug "notes" is used twice.',
+    ])
   })
 
   it.each(['Notes', 'blog_posts', '1notes', ''])('rejects the non-kebab-case slug %j', (slug) => {
@@ -47,7 +49,7 @@ describe('defineConfig', () => {
 
   it('rejects a slug that collides with a fixed route', () => {
     expect(issuesOf([notes({ slug: 'globals' })])).toEqual([
-      'Collection slug "globals" is reserved.',
+      'collections.globals.slug: Collection slug "globals" is reserved.',
     ])
   })
 
@@ -63,13 +65,15 @@ describe('defineConfig', () => {
       'rate-limit',
       'ratelimit',
     ]) {
-      expect(issuesOf([notes({ slug })])).toEqual([`Collection slug "${slug}" is reserved.`])
+      expect(issuesOf([notes({ slug })])).toEqual([
+        `collections.${slug}.slug: Collection slug "${slug}" is reserved.`,
+      ])
     }
   })
 
   it('rejects collection slugs that generate colliding schema identifiers (#375)', () => {
     expect(issuesOf([notes({ slug: 'foo-1' }), notes({ slug: 'foo1' })])).toEqual([
-      'Collection slug "foo1" generates identifier "foo1" which collides with "foo-1".',
+      'collections.foo1.slug: Collection slug "foo1" generates identifier "foo1" which collides with "foo-1".',
     ])
   })
 
@@ -86,7 +90,7 @@ describe('defineConfig', () => {
 
   it('rejects field names containing "__" (reserved as group-column separator)', () => {
     expect(issuesOf([notes({ fields: { weird__name: f.text() } })])).toEqual([
-      'Collection "notes": field name "weird__name" cannot contain "__" (reserved as the group-column separator).',
+      'collections.notes.fields.weird__name: field name "weird__name" cannot contain "__" (reserved as the group-column separator).',
     ])
   })
 
@@ -116,9 +120,9 @@ describe('defineConfig', () => {
       },
     })
     expect(issuesOf([collection])).toEqual([
-      'Collection "notes" -> group "seo": field name "bad__subfield" cannot contain "__" (reserved as the group-column separator).',
-      'Collection "notes" -> array "gallery": field name "img__alt" cannot contain "__" (reserved as the group-column separator).',
-      'Collection "notes" -> blocks "layout" -> block "hero": field name "hero__title" cannot contain "__" (reserved as the group-column separator).',
+      'collections.notes.fields.seo.fields.bad__subfield: field name "bad__subfield" cannot contain "__" (reserved as the group-column separator).',
+      'collections.notes.fields.gallery.fields.img__alt: field name "img__alt" cannot contain "__" (reserved as the group-column separator).',
+      'collections.notes.fields.layout.blocks.hero.fields.hero__title: field name "hero__title" cannot contain "__" (reserved as the group-column separator).',
     ])
   })
 
@@ -126,32 +130,32 @@ describe('defineConfig', () => {
     'rejects the system field name %j',
     (name) => {
       expect(issuesOf([notes({ fields: { [name]: f.text() } })])).toEqual([
-        `Collection "notes": field name "${name}" is reserved for a system field.`,
+        `collections.notes.fields.${name}: field name "${name}" is reserved for a system field.`,
       ])
     },
   )
 
   it('validates versions configuration on collections', () => {
     expect(issuesOf([notes({ versions: 'invalid' as never })])).toEqual([
-      'Collection "notes": `versions` must be an object.',
+      'collections.notes.versions: `versions` must be an object.',
     ])
     expect(issuesOf([notes({ versions: { drafts: 'yes' as never } })])).toEqual([
-      'Collection "notes": versions.drafts must be a boolean or an object.',
+      'collections.notes.versions.drafts: versions.drafts must be a boolean or an object.',
     ])
     expect(issuesOf([notes({ versions: { autosave: true } })])).toEqual([
-      'Collection "notes": versions.autosave requires drafts to be enabled.',
+      'collections.notes.versions.autosave: versions.autosave requires drafts to be enabled.',
     ])
     expect(issuesOf([notes({ versions: { drafts: false, autosave: true } })])).toEqual([
-      'Collection "notes": versions.autosave requires drafts to be enabled.',
+      'collections.notes.versions.autosave: versions.autosave requires drafts to be enabled.',
     ])
     expect(issuesOf([notes({ versions: { drafts: true, autosave: { interval: 200 } } })])).toEqual([
-      'Collection "notes": versions: autosave.interval must be an integer of at least 500ms.',
+      'collections.notes.versions.autosave.interval: autosave.interval must be an integer of at least 500ms.',
     ])
     expect(issuesOf([notes({ versions: { maxPerDoc: -1 } })])).toEqual([
-      'Collection "notes": versions.maxPerDoc must be a non-negative integer.',
+      'collections.notes.versions.maxPerDoc: versions.maxPerDoc must be a non-negative integer.',
     ])
     expect(issuesOf([notes({ versions: { maxPerDoc: 1.5 } })])).toEqual([
-      'Collection "notes": versions.maxPerDoc must be a non-negative integer.',
+      'collections.notes.versions.maxPerDoc: versions.maxPerDoc must be a non-negative integer.',
     ])
     expect(issuesOf([notes({ versions: { drafts: true, maxPerDoc: 10 } })])).toEqual([])
     expect(issuesOf([notes({ versions: { drafts: true, autosave: true } })])).toEqual([])
@@ -163,7 +167,9 @@ describe('defineConfig', () => {
   it('rejects field named "versions" when versions are enabled on a collection or global', () => {
     expect(
       issuesOf([notes({ versions: { drafts: true }, fields: { versions: f.text() } })]),
-    ).toEqual(['Collection "notes": field name "versions" is reserved when versions are enabled.'])
+    ).toEqual([
+      'collections.notes.fields.versions: field name "versions" is reserved when versions are enabled.',
+    ])
 
     expect(() =>
       defineConfig({
@@ -179,7 +185,7 @@ describe('defineConfig', () => {
         ],
       }),
     ).toThrow(
-      'Global "site-settings": field name "versions" is reserved when versions are enabled.',
+      'globals.site-settings.fields.versions: field name "versions" is reserved when versions are enabled.',
     )
 
     // Accepted when versions are NOT enabled
@@ -191,8 +197,8 @@ describe('defineConfig', () => {
       admin: { useAsTitle: 'heading', defaultColumns: ['title', 'body'] },
     })
     expect(issuesOf([collection])).toEqual([
-      'Collection "notes": admin.useAsTitle refers to unknown field "heading".',
-      'Collection "notes": admin.defaultColumns refers to unknown field "body".',
+      'collections.notes.admin.useAsTitle: admin.useAsTitle refers to unknown field "heading".',
+      'collections.notes.admin.defaultColumns: admin.defaultColumns refers to unknown field "body".',
     ])
   })
 
@@ -223,8 +229,8 @@ describe('defineConfig', () => {
       },
     })
     expect(issuesOf([collection])).toEqual([
-      'Collection "notes": access.read must be a function.',
-      'Collection "notes": access.delete must be a function.',
+      'collections.notes.access.read: access.read must be a function.',
+      'collections.notes.access.delete: access.delete must be a function.',
     ])
   })
 
@@ -265,7 +271,7 @@ describe('defineConfig', () => {
           { slug: 'header', fields: { title: f.text() } },
         ],
       }),
-    ).toThrow('Global slug "header" is used twice.')
+    ).toThrow('globals.header.slug: Global slug "header" is used twice.')
 
     expect(() =>
       defineConfig({
@@ -274,7 +280,7 @@ describe('defineConfig', () => {
         collections: [notes({ slug: 'header' })],
         globals: [{ slug: 'header', fields: { title: f.text() } }],
       }),
-    ).toThrow('Global slug "header" collides with a collection slug.')
+    ).toThrow('globals.header.slug: Global slug "header" collides with a collection slug.')
 
     expect(() =>
       defineConfig({
@@ -292,7 +298,7 @@ describe('defineConfig', () => {
         collections: [notes()],
         globals: [{ slug: 'globals', fields: { title: f.text() } }],
       }),
-    ).toThrow('Global slug "globals" is reserved.')
+    ).toThrow('globals.globals.slug: Global slug "globals" is reserved.')
 
     expect(() =>
       defineConfig({
@@ -301,7 +307,7 @@ describe('defineConfig', () => {
         collections: [notes()],
         globals: [{ slug: 'apikey', fields: { title: f.text() } }],
       }),
-    ).toThrow('Global slug "apikey" is reserved.')
+    ).toThrow('globals.apikey.slug: Global slug "apikey" is reserved.')
 
     expect(() =>
       defineConfig({
@@ -310,7 +316,7 @@ describe('defineConfig', () => {
         collections: [notes()],
         globals: [{ slug: 'rate-limit', fields: { title: f.text() } }],
       }),
-    ).toThrow('Global slug "rate-limit" is reserved.')
+    ).toThrow('globals.rate-limit.slug: Global slug "rate-limit" is reserved.')
 
     expect(() =>
       defineConfig({
@@ -466,22 +472,22 @@ describe('defineConfig', () => {
 
   it('rejects text field with maxLength exceeding MySQL limit of 16383', () => {
     expect(issuesOf([notes({ fields: { title: f.text({ maxLength: 20000 }) } })])).toEqual([
-      'Collection "notes": text field "title" maxLength (20000) exceeds MySQL VARCHAR limit of 16383. Use a textarea field for longer text.',
+      'collections.notes.fields.title.maxLength: text field "title" maxLength (20000) exceeds MySQL VARCHAR limit of 16383. Use a textarea field for longer text.',
     ])
   })
 
   it('rejects text field with negative or zero maxLength', () => {
     expect(issuesOf([notes({ fields: { title: f.text({ maxLength: 0 }) } })])).toEqual([
-      'Collection "notes": text field "title" maxLength must be a positive integer.',
+      'collections.notes.fields.title.maxLength: text field "title" maxLength must be a positive integer.',
     ])
     expect(issuesOf([notes({ fields: { title: f.text({ maxLength: -5 }) } })])).toEqual([
-      'Collection "notes": text field "title" maxLength must be a positive integer.',
+      'collections.notes.fields.title.maxLength: text field "title" maxLength must be a positive integer.',
     ])
   })
 
   it('rejects text field with negative minLength', () => {
     expect(issuesOf([notes({ fields: { title: f.text({ minLength: -1 }) } })])).toEqual([
-      'Collection "notes": text field "title" minLength must be a non-negative integer.',
+      'collections.notes.fields.title.minLength: text field "title" minLength must be a non-negative integer.',
     ])
   })
 
@@ -489,7 +495,7 @@ describe('defineConfig', () => {
     expect(
       issuesOf([notes({ fields: { title: f.text({ minLength: 10, maxLength: 5 }) } })]),
     ).toEqual([
-      'Collection "notes": text field "title" minLength (10) cannot be greater than maxLength (5).',
+      'collections.notes.fields.title.minLength: text field "title" minLength (10) cannot be greater than maxLength (5).',
     ])
   })
 
@@ -518,7 +524,7 @@ describe('defineConfig', () => {
         ],
       }),
     ).toThrow(
-      'Global "site-settings": text field "tagline" maxLength (20000) exceeds MySQL VARCHAR limit of 16383',
+      'globals.site-settings.fields.tagline.maxLength: text field "tagline" maxLength (20000) exceeds MySQL VARCHAR limit of 16383',
     )
   })
 
@@ -534,18 +540,18 @@ describe('defineConfig', () => {
 
   it('validates code field limits (ADR 0031)', () => {
     expect(issuesOf([notes({ fields: { snippet: f.code({ maxLength: 70000 }) } })])).toEqual([
-      'Collection "notes": code field "snippet" maxLength must be a positive integer up to 65535.',
+      'collections.notes.fields.snippet.maxLength: code field "snippet" maxLength must be a positive integer up to 65535.',
     ])
     expect(issuesOf([notes({ fields: { snippet: f.code({ maxLength: 0 }) } })])).toEqual([
-      'Collection "notes": code field "snippet" maxLength must be a positive integer up to 65535.',
+      'collections.notes.fields.snippet.maxLength: code field "snippet" maxLength must be a positive integer up to 65535.',
     ])
     expect(issuesOf([notes({ fields: { snippet: f.code({ minLength: -1 }) } })])).toEqual([
-      'Collection "notes": code field "snippet" minLength must be a non-negative integer.',
+      'collections.notes.fields.snippet.minLength: code field "snippet" minLength must be a non-negative integer.',
     ])
     expect(
       issuesOf([notes({ fields: { snippet: f.code({ minLength: 20, maxLength: 10 }) } })]),
     ).toEqual([
-      'Collection "notes": code field "snippet" minLength (20) cannot be greater than maxLength (10).',
+      'collections.notes.fields.snippet.minLength: code field "snippet" minLength (20) cannot be greater than maxLength (10).',
     ])
     expect(
       issuesOf([
@@ -556,20 +562,20 @@ describe('defineConfig', () => {
 
   it('validates json field limits (ADR 0031)', () => {
     expect(issuesOf([notes({ fields: { data: f.json({ maxBytes: 2000000 }) } })])).toEqual([
-      'Collection "notes": json field "data" maxBytes must be a positive integer up to 1048576 (1 MB).',
+      'collections.notes.fields.data.maxBytes: json field "data" maxBytes must be a positive integer up to 1048576 (1 MB).',
     ])
     expect(issuesOf([notes({ fields: { data: f.json({ maxBytes: 0 }) } })])).toEqual([
-      'Collection "notes": json field "data" maxBytes must be a positive integer up to 1048576 (1 MB).',
+      'collections.notes.fields.data.maxBytes: json field "data" maxBytes must be a positive integer up to 1048576 (1 MB).',
     ])
     expect(issuesOf([notes({ fields: { data: f.json({ maxBytes: -10 }) } })])).toEqual([
-      'Collection "notes": json field "data" maxBytes must be a positive integer up to 1048576 (1 MB).',
+      'collections.notes.fields.data.maxBytes: json field "data" maxBytes must be a positive integer up to 1048576 (1 MB).',
     ])
     expect(issuesOf([notes({ fields: { data: f.json({ maxBytes: 65536 }) } })])).toEqual([])
   })
 
   it('validates radio field options and layout (ADR 0031)', () => {
     expect(issuesOf([notes({ fields: { choice: f.radio({ options: [] }) } })])).toEqual([
-      'Collection "notes": radio field "choice" must have a non-empty options array.',
+      'collections.notes.fields.choice: radio field "choice" must have a non-empty options array.',
     ])
     expect(
       issuesOf([
@@ -583,7 +589,7 @@ describe('defineConfig', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": radio field "choice" layout must be either "horizontal" or "vertical".',
+      'collections.notes.fields.choice.layout: radio field "choice" layout must be either "horizontal" or "vertical".',
     ])
     expect(
       issuesOf([
@@ -606,7 +612,7 @@ describe('defineConfig', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": point field "loc" defaultValue must be a 2-element tuple [longitude, latitude].',
+      'collections.notes.fields.loc.defaultValue: point field "loc" defaultValue must be a 2-element tuple [longitude, latitude].',
     ])
     expect(
       issuesOf([
@@ -617,7 +623,7 @@ describe('defineConfig', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": point field "loc" defaultValue longitude must be a number between -180 and 180.',
+      'collections.notes.fields.loc.defaultValue: point field "loc" defaultValue longitude must be a number between -180 and 180.',
     ])
     expect(
       issuesOf([
@@ -628,7 +634,7 @@ describe('defineConfig', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": point field "loc" defaultValue latitude must be a number between -90 and 90.',
+      'collections.notes.fields.loc.defaultValue: point field "loc" defaultValue latitude must be a number between -90 and 90.',
     ])
     expect(
       issuesOf([
@@ -650,25 +656,25 @@ describe('defineConfig', () => {
         collections: [notes({ fields: { title: f.text({ maxLength: 2000 }) } })],
       }),
     ).toThrow(
-      'Collection "notes": text field "title" maxLength (2000) exceeds custom-db VARCHAR limit of 1000',
+      'collections.notes.fields.title.maxLength: text field "title" maxLength (2000) exceeds custom-db VARCHAR limit of 1000',
     )
   })
 
   it('rejects collection pagination with non-positive defaultLimit or maxLimit', () => {
     expect(issuesOf([notes({ pagination: { defaultLimit: 0 } })])).toEqual([
-      'Collection "notes": pagination.defaultLimit must be a positive integer.',
+      'collections.notes.pagination.defaultLimit: pagination.defaultLimit must be a positive integer.',
     ])
     expect(issuesOf([notes({ pagination: { maxLimit: -1 } })])).toEqual([
-      'Collection "notes": pagination.maxLimit must be a positive integer.',
+      'collections.notes.pagination.maxLimit: pagination.maxLimit must be a positive integer.',
     ])
     expect(issuesOf([notes({ pagination: { defaultLimit: 1.5 } })])).toEqual([
-      'Collection "notes": pagination.defaultLimit must be a positive integer.',
+      'collections.notes.pagination.defaultLimit: pagination.defaultLimit must be a positive integer.',
     ])
   })
 
   it('rejects collection pagination when defaultLimit exceeds maxLimit', () => {
     expect(issuesOf([notes({ pagination: { defaultLimit: 50, maxLimit: 20 } })])).toEqual([
-      'Collection "notes": pagination.defaultLimit (50) cannot be greater than pagination.maxLimit (20).',
+      'collections.notes.pagination.defaultLimit: pagination.defaultLimit (50) cannot be greater than pagination.maxLimit (20).',
     ])
   })
 
@@ -681,7 +687,7 @@ describe('defineConfig', () => {
         collections: [notes()],
       }),
     ).toThrow(
-      'Config: pagination.defaultLimit (200) cannot be greater than pagination.maxLimit (50)',
+      'pagination.defaultLimit: pagination.defaultLimit (200) cannot be greater than pagination.maxLimit (50)',
     )
   })
 
@@ -825,7 +831,7 @@ describe('defineConfig', () => {
         ],
       }),
     ).toThrow(
-      'Global "site-settings": relationship field "featuredAuthor" refers to unknown collection "authors"',
+      'globals.site-settings.fields.featuredAuthor: relationship field "featuredAuthor" refers to unknown collection "authors"',
     )
   })
 
@@ -869,7 +875,9 @@ describe('defineConfig', () => {
           },
         ],
       }),
-    ).toThrow('Global "site-settings": upload field "logo" refers to unknown collection "media"')
+    ).toThrow(
+      'globals.site-settings.fields.logo: upload field "logo" refers to unknown collection "media"',
+    )
 
     expect(() =>
       defineConfig({
@@ -886,7 +894,7 @@ describe('defineConfig', () => {
         ],
       }),
     ).toThrow(
-      'Global "site-settings": upload field "logo" refers to collection "other" which does not have upload enabled',
+      'globals.site-settings.fields.logo: upload field "logo" refers to collection "other" which does not have upload enabled',
     )
 
     const validConfig = {
@@ -954,7 +962,7 @@ describe('defineConfig', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": slug field "slug" `from` refers to unknown field "nonexistent".',
+      'collections.notes.fields.slug: slug field "slug" `from` refers to unknown field "nonexistent".',
     ])
   })
 
@@ -967,7 +975,9 @@ describe('defineConfig', () => {
           },
         }),
       ]),
-    ).toEqual(['Collection "notes": slug field "slug" cannot refer to itself in `from`.'])
+    ).toEqual([
+      'collections.notes.fields.slug: slug field "slug" cannot refer to itself in `from`.',
+    ])
   })
 
   it('rejects slug field when from refers to a non-text field', () => {
@@ -981,7 +991,7 @@ describe('defineConfig', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": slug field "slug" `from` must refer to a text-like field, but "views" is of type "number".',
+      'collections.notes.fields.slug: slug field "slug" `from` must refer to a text-like field, but "views" is of type "number".',
     ])
 
     expect(
@@ -994,7 +1004,7 @@ describe('defineConfig', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": slug field "slug" `from` must refer to a text-like field, but "isPublished" is of type "checkbox".',
+      'collections.notes.fields.slug: slug field "slug" `from` must refer to a text-like field, but "isPublished" is of type "checkbox".',
     ])
 
     expect(
@@ -1007,7 +1017,7 @@ describe('defineConfig', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": slug field "slug" `from` must refer to a text-like field, but "originalSlug" is of type "slug".',
+      'collections.notes.fields.slug: slug field "slug" `from` must refer to a text-like field, but "originalSlug" is of type "slug".',
     ])
   })
 
@@ -1026,7 +1036,9 @@ describe('defineConfig', () => {
           },
         ],
       }),
-    ).toThrow('Global "site-settings": slug field "slug" `from` refers to unknown field "missing"')
+    ).toThrow(
+      'globals.site-settings.fields.slug: slug field "slug" `from` refers to unknown field "missing"',
+    )
   })
 
   it('rejects nested containers deeper than 3 levels', () => {
@@ -1275,7 +1287,7 @@ describe('defineConfig', () => {
         collections: [notes()],
         webhooks: 'invalid' as unknown as readonly WebhookConfig[],
       }),
-    ).toThrow('Config: webhooks must be an array')
+    ).toThrow('webhooks: webhooks must be an array')
 
     // Invalid URL
     expect(() =>
@@ -1361,7 +1373,7 @@ describe('defineConfig', () => {
           }),
         ],
       }),
-    ).toThrow('Collection "notes": webhooks[0] cannot specify "collections"')
+    ).toThrow('collections.notes.webhooks[0]: webhooks[0] cannot specify "collections"')
 
     // Valid configurations
     expect(() =>
@@ -1428,7 +1440,7 @@ describe('defineConfig', () => {
           collections: [Posts],
           auth: 'invalid' as unknown as undefined,
         }),
-      ).toThrow('`auth` must be an object.')
+      ).toThrow('auth: `auth` must be an object.')
     })
 
     it('rejects empty roles array', () => {
@@ -1439,7 +1451,7 @@ describe('defineConfig', () => {
           collections: [Posts],
           auth: { roles: [] },
         }),
-      ).toThrow('`auth.roles` must contain at least one role.')
+      ).toThrow('auth.roles: `auth.roles` must contain at least one role.')
     })
 
     it('rejects duplicate roles in roles array', () => {
@@ -1450,7 +1462,7 @@ describe('defineConfig', () => {
           collections: [Posts],
           auth: { roles: ['admin', 'admin'] },
         }),
-      ).toThrow('Role "admin" is duplicated in auth.roles.')
+      ).toThrow('auth.roles: Role "admin" is duplicated in auth.roles.')
     })
 
     it('rejects non-string or empty role values', () => {
@@ -1461,7 +1473,7 @@ describe('defineConfig', () => {
           collections: [Posts],
           auth: { roles: ['admin', '   '] },
         }),
-      ).toThrow('Each role in `auth.roles` must be a non-empty string.')
+      ).toThrow('auth.roles: Each role in `auth.roles` must be a non-empty string.')
     })
 
     it('rejects defaultRole not in roles', () => {
@@ -1472,7 +1484,7 @@ describe('defineConfig', () => {
           collections: [Posts],
           auth: { roles: ['admin', 'viewer'], defaultRole: 'editor' },
         }),
-      ).toThrow('Default role "editor" is not in auth.roles.')
+      ).toThrow('auth.defaultRole: Default role "editor" is not in auth.roles.')
     })
 
     it('requires defaultRole when editor is not in roles', () => {
@@ -1483,7 +1495,9 @@ describe('defineConfig', () => {
           collections: [Posts],
           auth: { roles: ['admin', 'viewer'] },
         }),
-      ).toThrow('Default role "editor" is not in auth.roles. Specify auth.defaultRole.')
+      ).toThrow(
+        'auth.defaultRole: Default role "editor" is not in auth.roles. Specify auth.defaultRole.',
+      )
     })
 
     it('rejects adminRole not in roles', () => {
@@ -1494,7 +1508,7 @@ describe('defineConfig', () => {
           collections: [Posts],
           auth: { roles: ['admin', 'editor'], adminRole: 'root' },
         }),
-      ).toThrow('Admin role "root" is not in auth.roles.')
+      ).toThrow('auth.adminRole: Admin role "root" is not in auth.roles.')
     })
 
     it('requires adminRole when admin is not in roles', () => {
@@ -1505,7 +1519,7 @@ describe('defineConfig', () => {
           collections: [Posts],
           auth: { roles: ['manager', 'editor'], defaultRole: 'editor' },
         }),
-      ).toThrow('Admin role "admin" is not in auth.roles. Specify auth.adminRole.')
+      ).toThrow('auth.adminRole: Admin role "admin" is not in auth.roles. Specify auth.adminRole.')
     })
   })
 
@@ -1547,7 +1561,7 @@ describe('defineConfig', () => {
             }),
           ],
         }),
-      ).toThrow('Collection "notes": field "secret" access must be an object.')
+      ).toThrow('collections.notes.fields.secret.access: field "secret" access must be an object.')
     })
 
     it('rejects unsupported access keys on fields', () => {
@@ -1569,7 +1583,7 @@ describe('defineConfig', () => {
           ],
         }),
       ).toThrow(
-        'Collection "notes": field "secret" access does not support "delete". Only "read", "create", and "update" are supported.',
+        'collections.notes.fields.secret.access: field "secret" access does not support "delete". Only "read", "create", and "update" are supported.',
       )
     })
 
@@ -1591,7 +1605,9 @@ describe('defineConfig', () => {
             }),
           ],
         }),
-      ).toThrow('Collection "notes": field "secret" access.read must be a function.')
+      ).toThrow(
+        'collections.notes.fields.secret.access: field "secret" access.read must be a function.',
+      )
     })
 
     it('validates access on nested fields in group, array, and blocks', () => {
@@ -1617,7 +1633,7 @@ describe('defineConfig', () => {
           ],
         }),
       ).toThrow(
-        'Collection "notes" -> group "meta": field "internalNote" access.read must be a function.',
+        'collections.notes.fields.meta.fields.internalNote.access: field "internalNote" access.read must be a function.',
       )
     })
   })
@@ -1652,7 +1668,7 @@ describe('defineConfig', () => {
           localization: 'en',
           collections: [notes()],
         }),
-      ).toThrow('`localization` must be an object.')
+      ).toThrow('localization: `localization` must be an object.')
     })
 
     it('rejects non-array or empty locales', () => {
@@ -1664,7 +1680,9 @@ describe('defineConfig', () => {
           localization: { locales: 'en', defaultLocale: 'en' },
           collections: [notes()],
         }),
-      ).toThrow('`localization.locales` must be an array of locale codes or locale objects.')
+      ).toThrow(
+        'localization.locales: `localization.locales` must be an array of locale codes or locale objects.',
+      )
 
       expect(() =>
         defineConfig({
@@ -1673,7 +1691,7 @@ describe('defineConfig', () => {
           localization: { locales: [], defaultLocale: 'en' },
           collections: [notes()],
         }),
-      ).toThrow('`localization.locales` must contain at least one locale.')
+      ).toThrow('localization.locales: `localization.locales` must contain at least one locale.')
     })
 
     it('rejects invalid locale codes', () => {
@@ -1688,7 +1706,7 @@ describe('defineConfig', () => {
           collections: [notes()],
         }),
       ).toThrow(
-        'Locale code "en_US" is invalid. Codes must match format (e.g. "en", "id", "en-US", "zh-CN") and be at most 10 characters without underscores.',
+        'localization.locales: Locale code "en_US" is invalid. Codes must match format (e.g. "en", "id", "en-US", "zh-CN") and be at most 10 characters without underscores.',
       )
     })
 
@@ -1703,7 +1721,7 @@ describe('defineConfig', () => {
           },
           collections: [notes()],
         }),
-      ).toThrow('Duplicate locale code "en" in localization.locales.')
+      ).toThrow('localization.locales: Duplicate locale code "en" in localization.locales.')
     })
 
     it('rejects missing or invalid defaultLocale', () => {
@@ -1715,7 +1733,9 @@ describe('defineConfig', () => {
           localization: { locales: ['en', 'id'] },
           collections: [notes()],
         }),
-      ).toThrow('`localization.defaultLocale` must be a non-empty string.')
+      ).toThrow(
+        'localization.defaultLocale: `localization.defaultLocale` must be a non-empty string.',
+      )
 
       expect(() =>
         defineConfig({
@@ -1724,7 +1744,7 @@ describe('defineConfig', () => {
           localization: { locales: ['en', 'id'], defaultLocale: 'fr' },
           collections: [notes()],
         }),
-      ).toThrow('Default locale "fr" is not in localization.locales.')
+      ).toThrow('localization.defaultLocale: Default locale "fr" is not in localization.locales.')
     })
 
     it('rejects non-boolean fallback', () => {
@@ -1736,7 +1756,7 @@ describe('defineConfig', () => {
           localization: { locales: ['en'], defaultLocale: 'en', fallback: 'yes' },
           collections: [notes()],
         }),
-      ).toThrow('`localization.fallback` must be a boolean.')
+      ).toThrow('localization.fallback: `localization.fallback` must be a boolean.')
     })
 
     it('rejects localized: true on field when localization is not configured', () => {
@@ -1753,7 +1773,7 @@ describe('defineConfig', () => {
           ],
         }),
       ).toThrow(
-        'Collection "notes": field "title" has localized: true, but localization is not configured in defineConfig({ localization: ... }).',
+        'collections.notes.fields.title: field "title" has localized: true, but localization is not configured in defineConfig({ localization: ... }).',
       )
     })
 
@@ -1777,7 +1797,7 @@ describe('defineConfig', () => {
           ],
         }),
       ).toThrow(
-        'Collection "notes" -> array "items": field "title" cannot be localized because its parent container is already localized.',
+        'collections.notes.fields.items.fields.title: field "title" cannot be localized because its parent container is already localized.',
       )
     })
 
@@ -1806,7 +1826,7 @@ describe('defineConfig', () => {
           ],
         }),
       ).toThrow(
-        'Collection "notes" -> blocks "content" -> block "hero": field "heading" cannot be localized because its parent container is already localized.',
+        'collections.notes.fields.content.blocks.hero.fields.heading: field "heading" cannot be localized because its parent container is already localized.',
       )
     })
 
@@ -1925,7 +1945,7 @@ describe('admin.dashboard validation (#466)', () => {
     [
       'a widget is not an object',
       { dashboard: { widgets: ['x'] } },
-      'widgets[0]: must be an object',
+      'widgets[0]: each widget must be an object',
     ],
     ['component is missing', { dashboard: { widgets: [{}] } }, 'component must be a non-empty'],
     [
@@ -1979,7 +1999,7 @@ describe('admin.views validation (#467)', () => {
 
   it.each([
     ['views is not an array', {}, 'admin.views must be an array'],
-    ['a view is not an object', ['x'], 'views[0]: must be an object'],
+    ['a view is not an object', ['x'], 'views[0]: each view must be an object'],
     ['key is missing', [{ ...ok, key: undefined }], 'key must be kebab-case'],
     ['key has uppercase', [{ ...ok, key: 'SeoAudit' }], 'key must be kebab-case'],
     ['key has a slash', [{ ...ok, key: 'a/b' }], 'key must be kebab-case'],
@@ -2044,7 +2064,7 @@ describe('admin.views validation (#467)', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": text field "title" defaultValue cannot be an array when hasMany is not true.',
+      'collections.notes.fields.title.defaultValue: text field "title" defaultValue cannot be an array when hasMany is not true.',
     ])
 
     // Rejects minRows / maxRows when hasMany is not true
@@ -2057,7 +2077,7 @@ describe('admin.views validation (#467)', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": text field "title" cannot set minRows or maxRows unless hasMany is true.',
+      'collections.notes.fields.title: text field "title" cannot set minRows or maxRows unless hasMany is true.',
     ])
 
     // Rejects non-array defaultValue when hasMany is true
@@ -2073,7 +2093,7 @@ describe('admin.views validation (#467)', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": text field "tags" defaultValue must be an array when hasMany is true.',
+      'collections.notes.fields.tags.defaultValue: text field "tags" defaultValue must be an array when hasMany is true.',
     ])
 
     // Rejects minRows > maxRows
@@ -2090,7 +2110,7 @@ describe('admin.views validation (#467)', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": text field "tags" minRows (10) cannot be greater than maxRows (2).',
+      'collections.notes.fields.tags.minRows: text field "tags" minRows (10) cannot be greater than maxRows (2).',
     ])
 
     // Rejects maxRows > 500
@@ -2105,7 +2125,9 @@ describe('admin.views validation (#467)', () => {
           },
         }),
       ]),
-    ).toEqual(['Collection "notes": text field "tags" maxRows (501) exceeds maximum of 500.'])
+    ).toEqual([
+      'collections.notes.fields.tags.maxRows: text field "tags" maxRows (501) exceeds maximum of 500.',
+    ])
 
     // Rejects min > max on number
     expect(
@@ -2120,7 +2142,7 @@ describe('admin.views validation (#467)', () => {
         }),
       ]),
     ).toEqual([
-      'Collection "notes": number field "rating" min (10) cannot be greater than max (2).',
+      'collections.notes.fields.rating.min: number field "rating" min (10) cannot be greater than max (2).',
     ])
   })
 
@@ -2178,7 +2200,7 @@ describe('admin.views validation (#467)', () => {
           }),
         ]),
       ).toEqual([
-        'Collection "notes": duplicate field name "title" in the same scope (declared in field "content" -> tab "Tab 1" -> field "title" and field "content" -> tab "Tab 2" -> field "title").',
+        'collections.notes.fields.content.tabs["Tab 2"].fields.title: duplicate field name "title" in the same scope (declared in field "content" -> tab "Tab 1" -> field "title" and field "content" -> tab "Tab 2" -> field "title").',
       ])
     })
 
@@ -2195,7 +2217,7 @@ describe('admin.views validation (#467)', () => {
           }),
         ]),
       ).toEqual([
-        'Collection "notes": duplicate field name "title" in the same scope (declared in field "title" and field "content" -> tab "Tab 1" -> field "title").',
+        'collections.notes.fields.content.tabs["Tab 1"].fields.title: duplicate field name "title" in the same scope (declared in field "title" and field "content" -> tab "Tab 1" -> field "title").',
       ])
     })
 
@@ -2214,7 +2236,7 @@ describe('admin.views validation (#467)', () => {
           }),
         ]),
       ).toEqual([
-        'Collection "notes": field name "seo" (field "seo" -> field "seo") collides with layout container "field "seo"".',
+        'collections.notes.fields.seo: field name "seo" (field "seo" -> field "seo") collides with layout container "field "seo"".',
       ])
     })
 
@@ -2251,7 +2273,7 @@ describe('admin.views validation (#467)', () => {
           }),
         ]),
       ).toEqual([
-        'Collection "notes" -> tab "T1" -> row "r1" -> collapsible "c1": layout field "r2" (row) exceeds maximum layout nesting depth of 3.',
+        'collections.notes.fields.t.tabs.T1.fields.r1.fields.c1.fields.r2: layout field "r2" (row) exceeds maximum layout nesting depth of 3.',
       ])
     })
 
@@ -2277,9 +2299,9 @@ describe('admin.views validation (#467)', () => {
           }),
         ]),
       ).toEqual([
-        'Collection "notes": layout field "t" (tabs) cannot be localized. Set localized on its child fields instead.',
-        'Collection "notes": layout field "r" (row) cannot be localized. Set localized on its child fields instead.',
-        'Collection "notes": layout field "c" (collapsible) cannot be localized. Set localized on its child fields instead.',
+        'collections.notes.fields.t: layout field "t" (tabs) cannot be localized. Set localized on its child fields instead.',
+        'collections.notes.fields.r: layout field "r" (row) cannot be localized. Set localized on its child fields instead.',
+        'collections.notes.fields.c: layout field "c" (collapsible) cannot be localized. Set localized on its child fields instead.',
       ])
     })
 
@@ -2296,7 +2318,7 @@ describe('admin.views validation (#467)', () => {
           }),
         ]),
       ).toEqual([
-        'Collection "notes": layout field "r" (row) cannot declare access control. Set access on its child fields instead.',
+        'collections.notes.fields.r: layout field "r" (row) cannot declare access control. Set access on its child fields instead.',
       ])
     })
 
@@ -2313,7 +2335,7 @@ describe('admin.views validation (#467)', () => {
           }),
         ]),
       ).toEqual([
-        'Collection "notes": tabs field "t" cannot set admin.component. It renders its nested fields; set the component on one of them instead.',
+        'collections.notes.fields.t: tabs field "t" cannot set admin.component. It renders its nested fields; set the component on one of them instead.',
       ])
     })
 
@@ -2330,8 +2352,8 @@ describe('admin.views validation (#467)', () => {
           }),
         ]),
       ).toEqual([
-        'Collection "notes": tabs field "t1" must define at least one tab.',
-        'Collection "notes": tab 0 in tabs field "t2" must have a non-empty string "label".',
+        'collections.notes.fields.t1: tabs field "t1" must define at least one tab.',
+        'collections.notes.fields.t2.tabs[0].label: tab 0 in tabs field "t2" must have a non-empty string "label".',
       ])
     })
 
@@ -2382,7 +2404,7 @@ describe('admin.views validation (#467)', () => {
           }),
         ]),
       ).toEqual([
-        'Collection "notes": duplicate layout field key "sharedRow" in the same scope (declared in field "mainTabs" -> tab "Tab 1" -> field "sharedRow" and field "mainTabs" -> tab "Tab 2" -> field "sharedRow").',
+        'collections.notes.fields.mainTabs.tabs["Tab 2"].fields.sharedRow: duplicate layout field key "sharedRow" in the same scope (declared in field "mainTabs" -> tab "Tab 1" -> field "sharedRow" and field "mainTabs" -> tab "Tab 2" -> field "sharedRow").',
       ])
     })
   })
@@ -2484,31 +2506,31 @@ describe('admin.views validation (#467)', () => {
         if (err instanceof LontarConfigError) issues = err.issues
       }
       expect(issues).toContain(
-        'Collection "authors": join field "missingCol" refers to unknown collection "unknown".',
+        'collections.authors.fields.missingCol: join field "missingCol" refers to unknown collection "unknown".',
       )
       expect(issues).toContain(
-        'Collection "authors": join field "missingField" refers to unknown field "nope" on collection "posts".',
+        'collections.authors.fields.missingField: join field "missingField" refers to unknown field "nope" on collection "posts".',
       )
       expect(issues).toContain(
-        'Collection "authors": join field "nonRelField" field "title" on collection "posts" must be a relationship field, got "text".',
+        'collections.authors.fields.nonRelField: join field "nonRelField" field "title" on collection "posts" must be a relationship field, got "text".',
       )
       expect(issues).toContain(
-        'Collection "authors": join field "wrongTarget" field "category" on collection "posts" does not relate to "authors".',
+        'collections.authors.fields.wrongTarget: join field "wrongTarget" field "category" on collection "posts" does not relate to "authors".',
       )
       expect(issues).toContain(
-        'Collection "authors": join field "badLimit" limit must be a positive integer up to 100.',
+        'collections.authors.fields.badLimit.limit: join field "badLimit" limit must be a positive integer up to 100.',
       )
       expect(issues).toContain(
-        'Collection "authors": join field "badSort" has invalid sort "missingSort": Unknown field "missingSort"',
+        'collections.authors.fields.badSort.sort: join field "badSort" has invalid sort "missingSort": Unknown field "missingSort"',
       )
       expect(issues).toContain(
-        'Collection "authors": join field "badWhere" has invalid where: Unknown field "badKey"',
+        'collections.authors.fields.badWhere.where: join field "badWhere" has invalid where: Unknown field "badKey"',
       )
       expect(issues).toContain(
-        'Collection "authors": join field "locJoin" cannot be localized because it holds no stored data.',
+        'collections.authors.fields.locJoin: join field "locJoin" cannot be localized because it holds no stored data.',
       )
       expect(issues).toContain(
-        'Collection "authors": join field "writeAccessJoin" access does not support "update". Only "read" is supported.',
+        'collections.authors.fields.writeAccessJoin.access: join field "writeAccessJoin" access does not support "update". Only "read" is supported.',
       )
     })
 

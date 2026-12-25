@@ -1,3 +1,4 @@
+import { atItem, issue, type ConfigIssue } from './issues'
 import type { ActionConfig, ActionScope, ActionVariant, Endpoint } from './types'
 
 const VALID_SCOPES = new Set<ActionScope>(['row', 'document', 'bulk'])
@@ -20,60 +21,67 @@ function validateKeyAndLabel(
   key: unknown,
   label: unknown,
   seenKeys: Set<string>,
-  issues: string[],
+  issues: ConfigIssue[],
 ): void {
   if (!isNonEmptyString(key) || !ACTION_KEY_REGEX.test(key)) {
     issues.push(
-      `${prefix}: key must be a non-empty string of letters, digits, hyphens or underscores.`,
+      issue(
+        `${prefix}.key`,
+        `key must be a non-empty string of letters, digits, hyphens or underscores.`,
+      ),
     )
   } else if (seenKeys.has(key)) {
-    issues.push(`${prefix}: duplicate action key "${key}".`)
+    issues.push(issue(`${prefix}.key`, `duplicate action key "${key}".`))
   } else {
     seenKeys.add(key)
   }
 
   if (!isNonEmptyString(label)) {
-    issues.push(`${prefix}: label must be a non-empty string.`)
+    issues.push(issue(`${prefix}.label`, `label must be a non-empty string.`))
   }
 }
 
-function validateGlobalScope(prefix: string, scope: unknown, issues: string[]): void {
+function validateGlobalScope(prefix: string, scope: unknown, issues: ConfigIssue[]): void {
   if (scope === undefined) return
   const scopes = Array.isArray(scope) ? scope : [scope]
   for (const s of scopes) {
     if (s !== 'document') {
-      issues.push(`${prefix}: global actions only support "document" scope.`)
+      issues.push(issue(`${prefix}.scope`, `global actions only support "document" scope.`))
     }
   }
 }
 
-function validateCollectionScope(prefix: string, scope: unknown, issues: string[]): void {
+function validateCollectionScope(prefix: string, scope: unknown, issues: ConfigIssue[]): void {
   if (scope === undefined) {
-    issues.push(`${prefix}: scope must be specified ("row", "document", or "bulk").`)
+    issues.push(issue(`${prefix}.scope`, `scope must be specified ("row", "document", or "bulk").`))
     return
   }
   const scopes = Array.isArray(scope) ? scope : [scope]
   if (scopes.length === 0) {
-    issues.push(`${prefix}: scope must contain at least one valid scope.`)
+    issues.push(issue(`${prefix}.scope`, `scope must contain at least one valid scope.`))
     return
   }
   for (const s of scopes) {
     if (typeof s !== 'string' || !VALID_SCOPES.has(s as ActionScope)) {
-      issues.push(`${prefix}: invalid scope "${String(s)}". Must be "row", "document", or "bulk".`)
+      issues.push(
+        issue(
+          `${prefix}.scope`,
+          `invalid scope "${String(s)}". Must be "row", "document", or "bulk".`,
+        ),
+      )
     }
   }
 }
 
 interface ValidateTargetParams {
   prefix: string
-  where: string
   key: unknown
   index: number
   endpoint: unknown
   component: unknown
   endpoints: readonly Endpoint[] | undefined
   scope: unknown
-  issues: string[]
+  issues: ConfigIssue[]
 }
 
 function resolveActionIdentifier(key: unknown, index: number): string {
@@ -81,46 +89,51 @@ function resolveActionIdentifier(key: unknown, index: number): string {
 }
 
 function validateBulkEndpointPath(
-  where: string,
+  prefix: string,
   actionId: string,
   endpointName: string,
   endpointPath: string,
   scope: unknown,
-  issues: string[],
+  issues: ConfigIssue[],
 ): void {
   const scopes = Array.isArray(scope) ? scope : [scope]
   if (scopes.includes('bulk') && endpointPath.includes(':id')) {
     issues.push(
-      `${where}: bulk action "${actionId}" refers to endpoint "${endpointName}" whose path contains ":id". Bulk endpoints must not take an ":id" parameter.`,
+      issue(
+        `${prefix}.endpoint`,
+        `bulk action "${actionId}" refers to endpoint "${endpointName}" whose path contains ":id". Bulk endpoints must not take an ":id" parameter.`,
+      ),
     )
   }
 }
 
 function validateEndpointTarget(params: ValidateTargetParams): void {
-  const { prefix, where, key, index, endpoint, endpoints, scope, issues } = params
+  const { prefix, key, index, endpoint, endpoints, scope, issues } = params
   if (!isNonEmptyString(endpoint)) {
-    issues.push(`${prefix}: endpoint must be a non-empty string.`)
+    issues.push(issue(`${prefix}.endpoint`, `endpoint must be a non-empty string.`))
     return
   }
   const found = endpoints?.find((e) => e.name === endpoint)
   const actionId = resolveActionIdentifier(key, index)
   if (!found) {
-    issues.push(`${where}: action "${actionId}" refers to unknown endpoint "${endpoint}".`)
+    issues.push(
+      issue(`${prefix}.endpoint`, `action "${actionId}" refers to unknown endpoint "${endpoint}".`),
+    )
     return
   }
-  validateBulkEndpointPath(where, actionId, endpoint, found.path, scope, issues)
+  validateBulkEndpointPath(prefix, actionId, endpoint, found.path, scope, issues)
 }
 
 function validateTarget(params: ValidateTargetParams): void {
   const { prefix, endpoint, component, issues } = params
   if (endpoint !== undefined && component !== undefined) {
-    issues.push(`${prefix}: specify either "endpoint" or "component", not both.`)
+    issues.push(issue(prefix, `specify either "endpoint" or "component", not both.`))
   } else if (endpoint === undefined && component === undefined) {
-    issues.push(`${prefix}: must specify either "endpoint" or "component".`)
+    issues.push(issue(prefix, `must specify either "endpoint" or "component".`))
   } else if (endpoint !== undefined) {
     validateEndpointTarget(params)
   } else if (component !== undefined && !isNonEmptyString(component)) {
-    issues.push(`${prefix}: component must be a non-empty string.`)
+    issues.push(issue(`${prefix}.component`, `component must be a non-empty string.`))
   }
 }
 
@@ -128,17 +141,17 @@ function validateOptions(
   prefix: string,
   confirm: unknown,
   variant: unknown,
-  issues: string[],
+  issues: ConfigIssue[],
 ): void {
   if (confirm !== undefined && (typeof confirm !== 'string' || confirm.trim() === '')) {
-    issues.push(`${prefix}: confirm must be a non-empty string.`)
+    issues.push(issue(`${prefix}.confirm`, `confirm must be a non-empty string.`))
   }
 
   if (variant !== undefined) {
     const isString = typeof variant === 'string'
     if (!isString || !VALID_VARIANTS.has(variant as ActionVariant)) {
       const variantStr = isString ? variant : ''
-      issues.push(`${prefix}: variant "${variantStr}" is invalid.`)
+      issues.push(issue(`${prefix}.variant`, `variant "${variantStr}" is invalid.`))
     }
   }
 }
@@ -150,17 +163,15 @@ export function validateAction(
   endpoints: readonly Endpoint[] | undefined,
   isGlobal: boolean,
   seenKeys: Set<string>,
-): string[] {
-  const prefix = `${where}: admin.actions[${index}]`
+): ConfigIssue[] {
+  const key = (action as { key?: unknown } | null | undefined)?.key
+  const prefix = atItem(`${where}.admin.actions`, key, index)
   if (typeof action !== 'object' || action === null || Array.isArray(action)) {
-    return [`${prefix} must be an object.`]
+    return [issue(prefix, `each action must be an object.`)]
   }
 
-  const { key, label, scope, endpoint, component, confirm, variant } = action as Record<
-    string,
-    unknown
-  >
-  const issues: string[] = []
+  const { label, scope, endpoint, component, confirm, variant } = action as Record<string, unknown>
+  const issues: ConfigIssue[] = []
 
   validateKeyAndLabel(prefix, key, label, seenKeys, issues)
 
@@ -170,7 +181,7 @@ export function validateAction(
     validateCollectionScope(prefix, scope, issues)
   }
 
-  validateTarget({ prefix, where, key, index, endpoint, component, endpoints, scope, issues })
+  validateTarget({ prefix, key, index, endpoint, component, endpoints, scope, issues })
   validateOptions(prefix, confirm, variant, issues)
 
   return issues
@@ -181,9 +192,10 @@ export function validateActions(
   actions: readonly ActionConfig[] | undefined,
   endpoints: readonly Endpoint[] | undefined,
   isGlobal = false,
-): string[] {
+): ConfigIssue[] {
   if (actions === undefined) return []
-  if (!Array.isArray(actions)) return [`${where}: admin.actions must be an array.`]
+  if (!Array.isArray(actions))
+    return [issue(`${where}.admin.actions`, `admin.actions must be an array.`)]
 
   const seenKeys = new Set<string>()
   return actions.flatMap((action, index) =>
