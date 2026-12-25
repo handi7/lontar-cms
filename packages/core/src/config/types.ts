@@ -17,6 +17,7 @@ import type {
   BeforeValidateHook,
   CollectionHooks,
 } from '../hooks/types'
+import type { OpenApiInfo } from '../openapi/types'
 import type { StorageAdapter } from '../storage/adapter'
 import type { UploadConfig } from '../storage/image'
 
@@ -330,6 +331,13 @@ export interface AdminConfig {
   views?: readonly CustomView[]
 }
 
+export interface OpenApiConfig {
+  /** Title, version and description of the document. */
+  info?: OpenApiInfo
+  /** Who may read the document. Omitted means any signed-in user or API key. */
+  access?: AccessFunction
+}
+
 /** Server-only. Never sent to the admin; see toClientConfig(). */
 export interface Config {
   /** Signs sessions. */
@@ -351,6 +359,8 @@ export interface Config {
   endpoints?: readonly Endpoint[]
   /** Dashboard widgets and custom views that refer to registered admin components. */
   admin?: AdminConfig
+  /** The OpenAPI document at `<basePath>/_lontar/openapi.json`. `false` removes the route. */
+  openapi?: OpenApiConfig | false
   collections: readonly CollectionConfig[]
   globals?: readonly GlobalConfig[]
 }

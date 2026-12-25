@@ -23,6 +23,7 @@ import { registerEndpointRoutes } from './routes/endpoints'
 import { registerCollectionRoutes } from './routes/collection'
 import { registerFirstUserRoutes } from './routes/first-user'
 import { registerGlobalRoutes } from './routes/global'
+import { registerOpenApiRoute } from './routes/openapi'
 import { registerPermissionsRoutes } from './routes/permissions'
 import { registerSearchRoutes } from './routes/search'
 import { registerUserRoutes } from './routes/users'
@@ -432,6 +433,8 @@ export function createLontar(config: Config, options: CreateLontarOptions = {}):
       session: c.get('session'),
     })
   })
+
+  registerOpenApiRoute(router, config, { basePath, baseURL: options.baseURL })
 
   // Permissions endpoint
   registerPermissionsRoutes(router, config)

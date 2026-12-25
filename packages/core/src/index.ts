@@ -8,6 +8,17 @@ export {
   RESERVED_SLUGS,
 } from './config/define-config'
 export type { ConfigIssue } from './config/issues'
+export {
+  claimName,
+  resolveCollectionInterfaceName,
+  resolveGlobalInterfaceName,
+  resolveTypeNames,
+  singularize,
+  toPascalCase,
+  type TypeNames,
+} from './config/type-names'
+export { toOpenApiDocument, type OpenApiDocumentOptions } from './openapi/document'
+export type { JsonSchema, OpenApiDocument, OpenApiInfo } from './openapi/types'
 export { toClientCollection, toClientConfig, toClientGlobal } from './config/to-client-config'
 export {
   CLIENT_CONFIG_VERSION,

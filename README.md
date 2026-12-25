@@ -1342,7 +1342,7 @@ The client does not cache or retry. In an app that does not have `@lontar/core` 
 
 ### OpenAPI document
 
-> **Target API.** This section is the agreed spec from [ADR 0034](docs/adr/0034-openapi-document.md). It lands with [#558](https://github.com/handi7/lontar-cms/issues/558) and [#559](https://github.com/handi7/lontar-cms/issues/559).
+> **Target API.** Custom endpoints in the document and `lontar generate:openapi` are the agreed spec from [ADR 0034](docs/adr/0034-openapi-document.md). They land with [#559](https://github.com/handi7/lontar-cms/issues/559). The rest of this section works today.
 
 Lontar describes your collections, globals, custom endpoints and sign-in routes as an OpenAPI 3.1 document, generated from the config:
 
