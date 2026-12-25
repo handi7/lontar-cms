@@ -139,3 +139,46 @@ jobs:
       - name: Prune stale Turbo cache entries
         if: needs.changes.outputs.code == 'true'
         run: find .turbo/cache -type f -mtime +7 -delete 2>/dev/null || true
+
+  # The example of each framework adapter (ADR 0036): build it, and run its browser test on MySQL.
+  # The adapters have no database code, so `check` alone covers Postgres.
+  adapters:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [react-router]
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: lontar
+          MYSQL_DATABASE: lontar
+          MYSQL_USER: lontar
+          MYSQL_PASSWORD: lontar
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1 -ulontar -plontar" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DATABASE_URL: mysql://lontar:lontar@127.0.0.1:3306/lontar
+      EXAMPLE: ${{ matrix.example }}-example
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter "$EXAMPLE"
+      - name: Verify the example's migrations are up to date
+        run: |
+          pnpm --filter "$EXAMPLE" migrate:create
+          if [ -n "$(git status --porcelain examples/*/migrations)" ]; then
+            git status --porcelain examples/*/migrations
+            exit 1
+          fi
+      - run: pnpm --filter "$EXAMPLE" exec playwright install chromium --with-deps
+      - run: pnpm --filter "$EXAMPLE" test:e2e

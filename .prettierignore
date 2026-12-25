@@ -2,6 +2,8 @@ dist
 coverage
 .turbo
 .next
+.react-router
+examples/*/build
 .lontar
 pnpm-lock.yaml
 test-results

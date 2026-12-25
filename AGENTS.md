@@ -42,10 +42,12 @@ packages/
   storage-s3/    S3-compatible storage adapter
   admin/         Vite + React SPA, ships prebuilt JS + scoped CSS
   next/          Next.js adapter (route handlers)
+  react-router/  React Router adapter (loader and action of a resource route)
   client/        Typed REST client for browsers, separate frontends and scripts; no dependencies
   cli/           lontar migrate, migrate:create, generate:types, doctor
 examples/
   next-blog/     Example app used for manual and e2e testing
+  react-router/  Small example of the React Router adapter, with one e2e test
 ```
 
 ## Architecture rules (do not break)
@@ -94,7 +96,8 @@ disagree with the build output fails the build rather than the install.
 `pnpm install` sets up a Husky pre-commit hook that runs lint-staged (eslint --fix and
 prettier on staged files only). CI (`.github/workflows/ci.yml`) runs
 `format:check` → `lint` → `typecheck` → `build` → pack + smoke test → `test` → e2e on every PR
-and on pushes to `main`. A PR whose files are all documentation (`scripts/ci/changed-code.sh`
+and on pushes to `main`. In parallel, the `adapters` job runs the e2e test of each framework adapter
+example on MySQL. A PR whose files are all documentation (`scripts/ci/changed-code.sh`
 decides) runs only `format:check`; pushes to `main` and releases always run everything. CI
 restores Turbo's local cache (`.turbo/cache`), so `typecheck` and `build` replay unchanged
 packages; root files that affect every package go in `globalDependencies` in `turbo.json`.
@@ -300,7 +303,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #559 `core, cli: custom endpoints in the OpenAPI document and lontar generate:openapi` (done)
   - [x] #560 `client: @lontar/client with typed reads and writes` (done)
   - [x] #561 `client: publishing, versions, uploads, auth and custom endpoints` (done)
-  - [ ] #562 `react-router: framework adapter`
+  - [x] #562 `react-router: framework adapter` (done)
   - [ ] #563 `astro: framework adapter`
   - [ ] #564 `create-lontar-app: scaffold a Next.js project`
   - [ ] #565 `ci: check a scaffolded project on both databases`

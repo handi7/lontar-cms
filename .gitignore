@@ -9,6 +9,10 @@ coverage/
 .next/
 out/
 
+# React Router
+.react-router/
+examples/*/build/
+
 # Lontar derived artifacts (see docs/adr/0002-drizzle-mysql-adapter.md)
 .lontar/
 

@@ -10,6 +10,8 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/.turbo/**',
       '**/.next/**',
+      '**/.react-router/**',
+      'examples/*/build/**',
       '**/.lontar/**',
       '**/coverage/**',
       '**/next-env.d.ts',
