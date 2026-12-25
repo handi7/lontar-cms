@@ -809,13 +809,13 @@ Some changes need manual work:
 
 ### Check a project
 
-> **Target API.** Agreed in [ADR 0037](docs/adr/0037-scaffolder-and-doctor.md). It lands with [#557](https://github.com/handi7/lontar-cms/issues/557).
-
 ```bash
 pnpm lontar doctor
 ```
 
 `lontar doctor` checks the Node.js version, that every `@lontar/*` package has the same version, the config, the secret, the database connection, migrations that have not been run, config changes without a migration, and whether `lontar-types.ts` is up to date. For each problem it prints the command that fixes it. It changes nothing, never prints secrets, and exits with `1` when a check fails, so it can run in CI.
+
+It uses the same `--env-file` and `--migrations-dir` options as the other commands, and `--types <path>` when the generated types are not in `lontar-types.ts`.
 
 ## Mount in Next.js
 

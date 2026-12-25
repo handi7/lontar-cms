@@ -72,6 +72,7 @@ import {
   type JunctionTable,
   type VersionsTable,
 } from './schema/table'
+import { findLastMigration, listPendingMigrations } from './pending-migrations'
 import {
   extractPolymorphicFromRow,
   flattenPointValue,
@@ -3086,6 +3087,9 @@ export function postgresAdapter(options: PostgresAdapterOptions): PostgresAdapte
     },
     async migrate({ migrationsDir }: { migrationsDir: string }): Promise<void> {
       await migrate(db, { migrationsFolder: migrationsDir })
+    },
+    async pendingMigrations({ migrationsDir }: { migrationsDir: string }): Promise<string[]> {
+      return listPendingMigrations(migrationsDir, await findLastMigration(pool))
     },
     async close(): Promise<void> {
       await pool.end()

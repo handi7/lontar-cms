@@ -42,7 +42,7 @@ packages/
   storage-s3/    S3-compatible storage adapter
   admin/         Vite + React SPA, ships prebuilt JS + scoped CSS
   next/          Next.js adapter (route handlers)
-  cli/           lontar migrate, migrate:create, generate:types
+  cli/           lontar migrate, migrate:create, generate:types, doctor
 examples/
   next-blog/     Example app used for manual and e2e testing
 ```
@@ -294,7 +294,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #554 `docs: ADR 0037 and API for create-lontar-app and lontar doctor` (done)
   - [x] #555 `docs: ADR 0038 for the docs site` (done)
   - [x] #556 `core: config errors name the failing path` (done)
-  - [ ] #557 `cli: implement lontar doctor`
+  - [x] #557 `cli: implement lontar doctor` (done)
   - [ ] #558 `core: generate the OpenAPI document for collections, globals and auth`
   - [ ] #559 `core, cli: custom endpoints in the OpenAPI document and lontar generate:openapi`
   - [ ] #560 `client: @lontar/client with typed reads and writes`

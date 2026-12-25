@@ -211,4 +211,9 @@ export interface DatabaseAdapter {
   // Build-time: called only by the CLI, never during a request.
   toSchemaFile(config: Config): string
   migrate(args: { migrationsDir: string }): Promise<void>
+  /**
+   * Names of the migrations in `migrationsDir` that \`migrate\` would run, oldest first. Only
+   * reads: it creates no table. Used by \`lontar doctor\`, which skips the check without it.
+   */
+  pendingMigrations?(args: { migrationsDir: string }): Promise<string[]>
 }
