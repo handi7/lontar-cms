@@ -65,7 +65,23 @@ const everyField = {
   author: f.relationship({ relationTo: 'authors', localized: true }),
   owner: f.relationship({ relationTo: ['authors', 'teams'], localized: true }),
   links: f.array({ localized: true, fields: { label: f.text() } }),
-  rows: f.array({ fields: { label: f.text({ localized: true }) } }),
+  rows: f.array({
+    fields: {
+      label: f.text({ localized: true }),
+      kind: f.text(),
+      url: f.text({ admin: { condition: { kind: 'link' } } }),
+      day: f.date({ localized: true }),
+      intro: f.richText({ localized: true }),
+      author: f.relationship({ relationTo: 'authors', localized: true }),
+      owner: f.relationship({ relationTo: ['authors', 'teams'], localized: true }),
+      authors: f.relationship({ relationTo: 'authors', hasMany: true, localized: true }),
+      cta: f.group({ localized: true, fields: { label: f.text() } }),
+      links: f.array({ localized: true, fields: { label: f.text() } }),
+      items: f.array({ fields: { label: f.text({ localized: true }) } }),
+      line: f.row({ fields: { hint: f.text({ localized: true }) } }),
+    },
+  }),
+  hero: f.group({ fields: { heading: f.text() } }),
   seo: f.group({ localized: true, fields: { heading: f.text(), size: f.number() } }),
 }
 const entries = collection({
@@ -98,6 +114,35 @@ const id = {
 const enBody = { intro: richText('Hello'), reviewers: [1] }
 const idBody = { intro: richText('Halo'), reviewers: [2, 1] }
 
+const enRow = {
+  id: 'r1',
+  label: 'EN',
+  kind: 'link',
+  url: '/x',
+  day: '2026-03-03T00:00:00.000Z',
+  intro: richText('EN'),
+  author: 1,
+  owner: { relationTo: 'authors', value: 1 },
+  authors: [1, 2],
+  cta: { label: 'Go' },
+  links: [{ id: 'k1', label: 'EN' }],
+  items: [{ id: 'i1', label: 'EN' }],
+  hint: 'EN',
+}
+const idRow = {
+  ...enRow,
+  label: 'ID',
+  day: '2026-04-04T00:00:00.000Z',
+  intro: richText('ID'),
+  author: 2,
+  owner: { relationTo: 'teams', value: 1 },
+  authors: [2],
+  cta: { label: 'Ayo' },
+  links: [{ id: 'k2', label: 'ID' }],
+  items: [{ id: 'i1', label: 'ID' }],
+  hint: 'ID',
+}
+
 const enEntry = {
   title: 'EN',
   kind: 'a',
@@ -112,7 +157,7 @@ const enEntry = {
   author: 1,
   owner: { relationTo: 'authors', value: 1 },
   links: [{ id: 'l1', label: 'EN' }],
-  rows: [{ id: 'r1', label: 'EN' }],
+  rows: [enRow],
   seo: { heading: 'EN', size: 1 },
 }
 const idEntry = {
@@ -129,7 +174,7 @@ const idEntry = {
   author: 2,
   owner: { relationTo: 'teams', value: 1 },
   links: [{ id: 'l2', label: 'ID' }],
-  rows: [{ id: 'r1', label: 'ID' }],
+  rows: [idRow],
   seo: { heading: 'ID', size: 2 },
 }
 
@@ -354,6 +399,85 @@ export function registerLocalizedDraftsConformanceSuite(context: ConformanceSuit
         })
       })
 
+      it('replaces rows as they are sent and keeps their other locales', async () => {
+        const entryId = await createEntry()
+        const sent = { id: 'r1', kind: 'text', label: 'Baru', author: 1, cta: { label: 'Mari' } }
+        const save = (locale: string, row: DocumentData) =>
+          lontar.update<DocumentData>('entries', entryId, {
+            data: { rows: [row] },
+            locale,
+            draft: true,
+          })
+        // The condition of `url` no longer holds, so its old value must not come back.
+        const saved = await save('id', { ...sent, url: '/hidden' })
+        const { url: _url, ...kept } = (saved.rows as DocumentData[])[0]!
+        expect(_url ?? null).toBeNull()
+        expect(kept).toMatchObject(sent)
+        for (const draft of [true, false]) {
+          const read = async (locale: string) => {
+            const doc = draft
+              ? await readEntry(entryId, locale)
+              : await adapter.findByID({
+                  collection: entries,
+                  id: entryId,
+                  locale,
+                  fallbackLocale: false,
+                })
+            return (doc?.rows as DocumentData[])[0]!
+          }
+          expect(await read('id')).toMatchObject(sent)
+          expect((await read('id')).url ?? null).toBeNull()
+          expect(await read('en')).toMatchObject({
+            kind: 'text',
+            label: 'EN',
+            author: 1,
+            cta: { label: 'Go' },
+          })
+        }
+      })
+
+      it('clears groups and rows that are set to null', async () => {
+        const entryId = await createEntry()
+        await lontar.update('entries', entryId, {
+          data: { hero: { heading: 'H' } },
+          locale: 'en',
+          draft: true,
+        })
+        expect(await readEntry(entryId, 'id')).toMatchObject({ hero: { heading: 'H' } })
+        await lontar.update('entries', entryId, {
+          data: { hero: null, rows: null },
+          locale: 'id',
+          draft: true,
+        })
+        for (const locale of ['en', 'id']) {
+          const doc = await readEntry(entryId, locale)
+          expect(doc?.hero).toBeNull()
+          expect(doc?.rows ?? []).toEqual([])
+        }
+      })
+
+      it('keeps the other locale of rows that are saved without a draft', async () => {
+        const entryId = await createEntry()
+        await lontar.publish('entries', entryId)
+        await lontar.update('entries', entryId, {
+          data: { rows: [{ ...idRow, label: 'Langsung', links: [], cta: { label: 'Mari' } }] },
+          locale: 'id',
+        })
+        expect(await readEntry(entryId, 'en', false)).toMatchObject({ rows: [enRow] })
+        expect(await readEntry(entryId, 'id', false)).toMatchObject({
+          rows: [{ ...idRow, label: 'Langsung', links: [], cta: { label: 'Mari' } }],
+        })
+
+        await lontar.update('entries', entryId, {
+          data: { rows: [{ ...idRow, cta: null }] },
+          locale: 'id',
+        })
+        expect(await readEntry(entryId, 'en', false)).toMatchObject({ rows: [enRow] })
+        expect(await readEntry(entryId, 'id', false)).toMatchObject({
+          rows: [{ cta: { label: null } }],
+        })
+      })
+
       it('keeps the pending draft of every locale after unpublishing', async () => {
         const entryId = await createEntry()
         await lontar.publish('entries', entryId)
@@ -409,13 +533,15 @@ export function registerLocalizedDraftsConformanceSuite(context: ConformanceSuit
           id: entryId,
           locale: 'all',
         })) as DocumentData
+        // References and lists inside rows were lost for good, so only text is checked there.
+        const labels = (row.rows as DocumentData[]).map(({ id, label }) => ({ id, label }))
         // What the old merge wrote: whole locale dictionaries in the columns of one locale.
         const damaged = {
           title: row.title,
           kind: row.kind,
           tags: row.tags,
           intro: { ...(row.intro as DocumentData), ...idEntry.intro },
-          rows: row.rows,
+          rows: labels,
           seo: { heading: (row.seo as DocumentData).heading },
         }
         for (let save = 0; save < 2; save++) {
@@ -427,11 +553,12 @@ export function registerLocalizedDraftsConformanceSuite(context: ConformanceSuit
           ...id,
           title: text('ID'),
           kind: text('b'),
+          rows: [{ id: 'r1', label: 'ID' }],
           seo: { heading: text('ID'), size: 2 },
         }
         const readRow = (locale: string) =>
           adapter.findByID({ collection: entries, id: entryId, locale, fallbackLocale: false })
-        expect(await readRow('en')).toMatchObject(en)
+        expect(await readRow('en')).toMatchObject({ ...en, rows: [{ id: 'r1', label: 'EN' }] })
         expect(await readRow('id')).toMatchObject(repaired)
 
         await adapter.saveVersion!({

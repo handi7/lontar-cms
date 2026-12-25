@@ -455,4 +455,5 @@ export {
   repairLocaleDictionary,
   repairLocaleValue,
   repairLocalizedDoc,
+  type LocaleRepairContext,
 } from './database/locale-repair'

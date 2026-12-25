@@ -367,17 +367,21 @@ function mergeSubfieldContainerItem(
       ? String(incomingItem.id)
       : undefined
   const matchingOrig = itemId ? origArr.find((x) => String(x.id) === itemId) : undefined
-  if (matchingOrig) {
-    return mergeDraftLocaleData(subFields, matchingOrig, incomingItem, locale, defaultLocale)
-  }
-  const subList = normalizeFieldList(subFields)
-  const result: Record<string, unknown> = { ...incomingItem }
-  for (const f of subList) {
-    if (f.localized && f.name in incomingItem) {
-      result[f.name] = { [locale]: incomingItem[f.name] }
-    }
-  }
-  return result
+  return keepSentKeys(
+    mergeDraftLocaleData(subFields, matchingOrig ?? {}, incomingItem, locale, defaultLocale),
+    incomingItem,
+  )
+}
+
+/**
+ * A save replaces rows as a whole, so a field that an incoming row leaves out (for example one
+ * hidden by its condition) is gone. The stored row only supplies the other locales of the rest.
+ */
+function keepSentKeys(
+  mergedRow: Record<string, unknown>,
+  incomingRow: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(Object.keys(incomingRow).map((key) => [key, mergedRow[key]]))
 }
 
 function mergeSubfieldContainer(
@@ -386,7 +390,8 @@ function mergeSubfieldContainer(
   field: CommonFieldInfo,
   locale: string,
   defaultLocale?: string,
-): unknown[] {
+): unknown[] | null {
+  if (incomingVal === null) return null
   if (!Array.isArray(incomingVal)) return Array.isArray(origVal) ? (origVal as unknown[]) : []
   const origArr = Array.isArray(origVal) ? (origVal as Array<Record<string, unknown>>) : []
   const incArr = incomingVal as readonly unknown[]
@@ -406,6 +411,11 @@ function mergeSubfieldContainer(
   })
 }
 
+function holdsLocalizedValue(field: CommonFieldInfo): boolean {
+  if (field.type === 'group') return getGroupFields(field).some(holdsLocalizedValue)
+  return Boolean(field.localized)
+}
+
 function mergeDraftGroupField(
   origVal: unknown,
   incomingVal: unknown,
@@ -416,9 +426,11 @@ function mergeDraftGroupField(
   const fields = getGroupFields(group)
   const origGroup = isPlainObject(origVal) ? origVal : {}
   let incGroup = isPlainObject(incomingVal) ? incomingVal : {}
-  // Setting a localized group to null clears it in this locale only.
-  if (group.localized && incomingVal === null) {
-    incGroup = Object.fromEntries(fields.map((field) => [field.name, null]))
+  // Setting a group to null clears its localized fields in this locale only.
+  if (incomingVal === null) {
+    if (!holdsLocalizedValue(group)) return null
+    const cleared = fields.filter((field) => field.type !== 'join')
+    incGroup = Object.fromEntries(cleared.map((field) => [field.name, null]))
   }
   return mergeDraftLocaleData(fields, origGroup, incGroup, locale, defaultLocale)
 }
@@ -488,7 +500,9 @@ function mergeAllLocalesRows(
       field.type === 'blocks'
         ? findBlockDef(field.blocks, String(row.blockType))?.fields
         : (field.fields as Fields | undefined)
-    return origRow && rowFields ? mergeDraftAllLocalesData(rowFields, origRow, row) : row
+    return origRow && rowFields
+      ? keepSentKeys(mergeDraftAllLocalesData(rowFields, origRow, row), row)
+      : row
   })
 }
 
