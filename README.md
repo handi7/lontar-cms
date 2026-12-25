@@ -4,6 +4,18 @@ An open source, TypeScript-first headless CMS. Define your schema in a config fi
 
 > **Status: v0.1 ready.** All core features including standard fields, Zod validation, auth, collection-level access control, hooks, globals, rich text (Tiptap), relationships, file uploads (local & S3 storage with Sharp image resizing), type generation, Local API (`getLontar`), and the complete Next.js blog example are implemented. See [`docs/scope.md`](docs/scope.md) for scope and non-goals.
 
+## Create a project
+
+> **Target API.** This section is the agreed spec from [ADR 0037](docs/adr/0037-scaffolder-and-doctor.md). It lands with [#564](https://github.com/handi7/lontar-cms/issues/564).
+
+```bash
+npm create lontar-app@latest my-site
+```
+
+This creates a Next.js project with Lontar, local file storage and MySQL or PostgreSQL. It installs the packages, creates the first migration, and runs it if the database is reachable. The project has a `docker-compose.yml` for the database.
+
+Every question has a flag: `--db mysql|postgres`, `--database-url <url>`, `--pm npm|pnpm|yarn|bun`, `--no-install`, and `--yes` to take the defaults. The folder must be empty. To add Lontar to an existing app, follow the steps below.
+
 ## Installation
 
 ```bash
@@ -784,6 +796,16 @@ Some changes need manual work:
 - Fields inside `array` and `blocks` live in one JSON column, so `migrate:create` can't see that they changed shape. Convert that content yourself.
 - Changing `localized` and the shape of the same field at once is rejected. Create one migration for each.
 - Turning `hasMany` on or off for a `relationship` moves it between a column and a junction table, and existing references are not carried over.
+
+### Check a project
+
+> **Target API.** Agreed in [ADR 0037](docs/adr/0037-scaffolder-and-doctor.md). It lands with [#557](https://github.com/handi7/lontar-cms/issues/557).
+
+```bash
+pnpm lontar doctor
+```
+
+`lontar doctor` checks the Node.js version, that every `@lontar/*` package has the same version, the config, the secret, the database connection, migrations that have not been run, config changes without a migration, and whether `lontar-types.ts` is up to date. For each problem it prints the command that fixes it. It changes nothing, never prints secrets, and exits with `1` when a check fails, so it can run in CI.
 
 ## Mount in Next.js
 
