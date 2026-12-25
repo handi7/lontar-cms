@@ -8,6 +8,7 @@ import {
   type Field,
   type GlobalConfig,
   type GroupField,
+  type JoinField,
   type RelationshipField,
   type RadioField,
   type SelectField,
@@ -322,7 +323,16 @@ function renderFieldType(name: string, field: Field, ctx: FieldRenderContext): s
   return renderContainerFieldType(name, field, ctx) ?? 'unknown'
 }
 
+// A join holds no stored value: it is never localized or null, and it is left out of the
+// response when the user can't read it.
+function renderJoinLine(name: string, field: JoinField, ctx: FieldRenderContext): string {
+  const pad = ' '.repeat(ctx.indent ?? 2)
+  const target = ctx.collectionMap.get(field.collection) ?? 'Record<string, unknown>'
+  return `${pad}readonly ${formatFieldName(name)}?: { docs: ${target}[]; totalDocs: number }`
+}
+
 function renderFieldLine(name: string, field: Field, ctx: FieldRenderContext): string {
+  if (field.type === 'join') return renderJoinLine(name, field, ctx)
   const pad = ' '.repeat(ctx.indent ?? 2)
   const prop = formatFieldName(name)
   const isConditional = ctx.parentConditional || Boolean(field.admin?.condition)
@@ -442,6 +452,23 @@ function renderGlobalInterface(
   return lines.join('\n')
 }
 
+function getJoinFieldNames(col: CollectionConfig): string[] {
+  return Object.entries(flattenFields(col.fields))
+    .filter(([, field]) => field.type === 'join')
+    .map(([name]) => name)
+}
+
+function renderInputType(col: CollectionConfig, inputName: string, docName: string): string {
+  const joins = getJoinFieldNames(col).map((name) => JSON.stringify(name))
+  return `export type ${inputName} = Omit<${docName}, ${joins.join(' | ')}>`
+}
+
+function renderInputAugmentation(inputMap: Map<string, string>): string {
+  if (inputMap.size === 0) return ''
+  const lines = Array.from(inputMap, ([slug, name]) => `    ${formatFieldName(slug)}: ${name}`)
+  return `  interface LontarCollectionsInput {\n${lines.join('\n')}\n  }\n`
+}
+
 function renderUserRole(roles?: readonly string[]): string {
   const roleList = roles && roles.length > 0 ? roles : ['admin', 'editor']
   const union = roleList.map((r) => JSON.stringify(r)).join(' | ')
@@ -467,15 +494,17 @@ function renderModuleAugmentation(
   globals: readonly GlobalConfig[],
   collectionMap: Map<string, string>,
   globalMap: Map<string, string>,
+  inputMap: Map<string, string>,
   hasLocalization = false,
 ): string {
+  const inputLines = renderInputAugmentation(inputMap)
   const colLines = collections.map(
     (c) => `    ${formatFieldName(c.slug)}: ${collectionMap.get(c.slug)!}`,
   )
   const globLines = globals.map((g) => `    ${formatFieldName(g.slug)}: ${globalMap.get(g.slug)!}`)
 
   if (!hasLocalization) {
-    return `declare module '@lontar/core' {\n  interface UserRoleExtension {\n    role: UserRole\n  }\n  interface LontarCollections {\n${colLines.join('\n')}\n  }\n  interface LontarGlobals {\n${globLines.join('\n')}\n  }\n}`
+    return `declare module '@lontar/core' {\n  interface UserRoleExtension {\n    role: UserRole\n  }\n  interface LontarCollections {\n${colLines.join('\n')}\n  }\n${inputLines}  interface LontarGlobals {\n${globLines.join('\n')}\n  }\n}`
   }
 
   const colAllLines = collections.map(
@@ -485,7 +514,7 @@ function renderModuleAugmentation(
     (g) => `    ${formatFieldName(g.slug)}: ${globalMap.get(g.slug)!}AllLocales`,
   )
 
-  return `declare module '@lontar/core' {\n  interface UserRoleExtension {\n    role: UserRole\n  }\n  interface LontarLocaleExtension {\n    locale: Locale\n  }\n  interface LontarCollections {\n${colLines.join('\n')}\n  }\n  interface LontarCollectionsAll {\n${colAllLines.join('\n')}\n  }\n  interface LontarGlobals {\n${globLines.join('\n')}\n  }\n  interface LontarGlobalsAll {\n${globAllLines.join('\n')}\n  }\n}`
+  return `declare module '@lontar/core' {\n  interface UserRoleExtension {\n    role: UserRole\n  }\n  interface LontarLocaleExtension {\n    locale: Locale\n  }\n  interface LontarCollections {\n${colLines.join('\n')}\n  }\n  interface LontarCollectionsAll {\n${colAllLines.join('\n')}\n  }\n${inputLines}  interface LontarGlobals {\n${globLines.join('\n')}\n  }\n  interface LontarGlobalsAll {\n${globAllLines.join('\n')}\n  }\n}`
 }
 
 function buildEntityNameMap<T extends { slug: string }>(
@@ -516,6 +545,7 @@ export function generateTypes(config: Config): string {
     'Config',
     'LontarCollections',
     'LontarCollectionsAll',
+    'LontarCollectionsInput',
     'LontarGlobals',
     'LontarGlobalsAll',
     'LontarLocaleExtension',
@@ -530,6 +560,12 @@ export function generateTypes(config: Config): string {
     usedNames,
   )
   const globalMap = buildEntityNameMap(globals, resolveGlobalInterfaceName, 'Global', usedNames)
+  const inputMap = buildEntityNameMap(
+    collections.filter((col) => getJoinFieldNames(col).length > 0),
+    (col) => `${collectionMap.get(col.slug)!}Input`,
+    'Data',
+    usedNames,
+  )
 
   const sections: string[] = [
     '/* eslint-disable */\n// Generated by @lontar/cli. Do not edit directly.',
@@ -543,6 +579,8 @@ export function generateTypes(config: Config): string {
     const ifaceName = collectionMap.get(col.slug)!
     sections.push(...collectBlockDefinitions(col.fields, ifaceName, collectionMap, false))
     sections.push(renderCollectionInterface(col, ifaceName, collectionMap, false))
+    const inputName = inputMap.get(col.slug)
+    if (inputName) sections.push(renderInputType(col, inputName, ifaceName))
     if (hasLocalization) {
       sections.push(...collectBlockDefinitions(col.fields, ifaceName, collectionMap, true))
       sections.push(
@@ -566,7 +604,14 @@ export function generateTypes(config: Config): string {
   sections.push(renderUserRole(config.auth?.roles))
   sections.push(renderConfigInterface(collections, globals, collectionMap, globalMap))
   sections.push(
-    renderModuleAugmentation(collections, globals, collectionMap, globalMap, hasLocalization),
+    renderModuleAugmentation(
+      collections,
+      globals,
+      collectionMap,
+      globalMap,
+      inputMap,
+      hasLocalization,
+    ),
   )
 
   return sections.join('\n\n') + '\n'
