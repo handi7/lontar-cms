@@ -432,18 +432,38 @@ function renderUserRole(roles?: readonly string[]): string {
   return `export type UserRole = ${union}`
 }
 
-function renderConfigInterface(
-  collections: readonly CollectionConfig[],
-  globals: readonly GlobalConfig[],
-  collectionMap: Map<string, string>,
-  globalMap: Map<string, string>,
-): string {
-  const colLines = collections.map(
-    (c) => `    ${formatFieldName(c.slug)}: ${collectionMap.get(c.slug)!}`,
-  )
-  const globLines = globals.map((g) => `    ${formatFieldName(g.slug)}: ${globalMap.get(g.slug)!}`)
+interface ConfigNames {
+  collections: Map<string, string>
+  globals: Map<string, string>
+  /** Only the collections whose input differs from the document. */
+  inputs: Map<string, string>
+  hasLocalization: boolean
+}
 
-  return `export interface Config {\n  collections: {\n${colLines.join('\n')}\n  }\n  globals: {\n${globLines.join('\n')}\n  }\n}`
+function renderConfigMember(name: string, types: Map<string, string>, suffix = ''): string {
+  const lines = Array.from(
+    types,
+    ([slug, type]) => `    ${formatFieldName(slug)}: ${type}${suffix}`,
+  )
+  return `  ${name}: {\n${lines.join('\n')}\n  }`
+}
+
+/** The type argument of `createClient` from `@lontar/client` (ADR 0035). */
+function renderConfigInterface(names: ConfigNames): string {
+  const { collections, globals, inputs, hasLocalization } = names
+  const members = [
+    renderConfigMember('collections', collections),
+    renderConfigMember('globals', globals),
+  ]
+  if (inputs.size > 0) members.push(renderConfigMember('collectionsInput', inputs))
+  if (hasLocalization) {
+    members.push(
+      renderConfigMember('collectionsAll', collections, 'AllLocales'),
+      renderConfigMember('globalsAll', globals, 'AllLocales'),
+      '  locale: Locale',
+    )
+  }
+  return `export interface Config {\n${members.join('\n')}\n}`
 }
 
 function renderModuleAugmentation(
@@ -474,7 +494,46 @@ function renderModuleAugmentation(
   return `declare module '@lontar/core' {\n  interface UserRoleExtension {\n    role: UserRole\n  }\n  interface LontarLocaleExtension {\n    locale: Locale\n  }\n  interface LontarCollections {\n${colLines.join('\n')}\n  }\n  interface LontarCollectionsAll {\n${colAllLines.join('\n')}\n  }\n${inputLines}  interface LontarGlobals {\n${globLines.join('\n')}\n  }\n  interface LontarGlobalsAll {\n${globAllLines.join('\n')}\n  }\n}`
 }
 
-export function generateTypes(config: Config): string {
+function renderCollectionSections(col: CollectionConfig, names: ConfigNames): string[] {
+  const { collections, inputs, hasLocalization } = names
+  const name = collections.get(col.slug)!
+  const inputName = inputs.get(col.slug)
+  const sections = [
+    ...collectBlockDefinitions(col.fields, name, collections, false),
+    renderCollectionInterface(col, name, collections, false),
+  ]
+  if (inputName) sections.push(renderInputType(col, inputName, name))
+  if (hasLocalization) {
+    sections.push(
+      ...collectBlockDefinitions(col.fields, name, collections, true),
+      renderCollectionInterface(col, `${name}AllLocales`, collections, true, name),
+    )
+  }
+  return sections
+}
+
+function renderGlobalSections(glob: GlobalConfig, names: ConfigNames): string[] {
+  const { collections, globals, hasLocalization } = names
+  const name = globals.get(glob.slug)!
+  const sections = [
+    ...collectBlockDefinitions(glob.fields, name, collections, false),
+    renderGlobalInterface(glob, name, collections, false),
+  ]
+  if (hasLocalization) {
+    sections.push(
+      ...collectBlockDefinitions(glob.fields, name, collections, true),
+      renderGlobalInterface(glob, `${name}AllLocales`, collections, true, name),
+    )
+  }
+  return sections
+}
+
+export interface GenerateTypesFlags {
+  /** For an app without `@lontar/core`: leaves out the part that extends it. */
+  client?: boolean
+}
+
+export function generateTypes(config: Config, { client = false }: GenerateTypesFlags = {}): string {
   const collections = config.collections ?? []
   const globals = config.globals ?? []
   const localeCodes = extractLocaleCodes(config)
@@ -495,34 +554,21 @@ export function generateTypes(config: Config): string {
     sections.push(renderLocaleType(localeCodes))
   }
 
-  for (const col of collections) {
-    const ifaceName = collectionMap.get(col.slug)!
-    sections.push(...collectBlockDefinitions(col.fields, ifaceName, collectionMap, false))
-    sections.push(renderCollectionInterface(col, ifaceName, collectionMap, false))
-    const inputName = inputMap.get(col.slug)
-    if (inputName) sections.push(renderInputType(col, inputName, ifaceName))
-    if (hasLocalization) {
-      sections.push(...collectBlockDefinitions(col.fields, ifaceName, collectionMap, true))
-      sections.push(
-        renderCollectionInterface(col, `${ifaceName}AllLocales`, collectionMap, true, ifaceName),
-      )
-    }
+  const names: ConfigNames = {
+    collections: collectionMap,
+    globals: globalMap,
+    inputs: inputMap,
+    hasLocalization,
   }
-
-  for (const glob of globals) {
-    const ifaceName = globalMap.get(glob.slug)!
-    sections.push(...collectBlockDefinitions(glob.fields, ifaceName, collectionMap, false))
-    sections.push(renderGlobalInterface(glob, ifaceName, collectionMap, false))
-    if (hasLocalization) {
-      sections.push(...collectBlockDefinitions(glob.fields, ifaceName, collectionMap, true))
-      sections.push(
-        renderGlobalInterface(glob, `${ifaceName}AllLocales`, collectionMap, true, ifaceName),
-      )
-    }
-  }
+  sections.push(
+    ...collections.flatMap((col) => renderCollectionSections(col, names)),
+    ...globals.flatMap((glob) => renderGlobalSections(glob, names)),
+  )
 
   sections.push(renderUserRole(config.auth?.roles))
-  sections.push(renderConfigInterface(collections, globals, collectionMap, globalMap))
+  sections.push(renderConfigInterface(names))
+  if (client) return sections.join('\n\n') + '\n'
+
   sections.push(
     renderModuleAugmentation(
       collections,

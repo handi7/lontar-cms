@@ -267,6 +267,27 @@ importers:
         specifier: ^26.6.6
         version: 26.6.6
 
+  packages/client:
+    devDependencies:
+      '@lontar/cli':
+        specifier: workspace:*
+        version: link:../cli
+      '@lontar/core':
+        specifier: workspace:*
+        version: link:../core
+      '@lontar/db-mysql':
+        specifier: workspace:*
+        version: link:../db-mysql
+      '@lontar/db-postgres':
+        specifier: workspace:*
+        version: link:../db-postgres
+      '@lontar/db-test-suite':
+        specifier: workspace:*
+        version: link:../db-test-suite
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+
   packages/core:
     dependencies:
       better-auth:

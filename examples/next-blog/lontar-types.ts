@@ -252,6 +252,20 @@ export interface Config {
   globals: {
     'site-settings': SiteSettings
   }
+  collectionsInput: {
+    authors: AuthorInput
+  }
+  collectionsAll: {
+    posts: PostAllLocales
+    pages: PageAllLocales
+    categories: CategoryAllLocales
+    authors: AuthorAllLocales
+    media: MediaAllLocales
+  }
+  globalsAll: {
+    'site-settings': SiteSettingsAllLocales
+  }
+  locale: Locale
 }
 
 declare module '@lontar/core' {

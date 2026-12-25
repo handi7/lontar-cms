@@ -26,7 +26,7 @@ Usage:
 Commands:
   migrate:create   Generate a new SQL migration from config (--name <name>, --migrations-dir <path>)
   migrate          Run pending migrations against the database (--migrations-dir <path>)
-  generate:types   Generate TypeScript types from config (--output <path>)
+  generate:types   Generate TypeScript types from config (--output <path>, --client without @lontar/core)
   generate:openapi Write the OpenAPI document (--output <path>, --check to only compare)
   doctor           Check the project and print what to fix (--migrations-dir <path>, --types <path>)
   create-user      Create a new user with --email, --password, --name, and optional --role
@@ -118,7 +118,7 @@ function parseMigrateArgs(argv: string[]): { migrationsDir?: string } {
   return { migrationsDir }
 }
 
-function parseGenerateTypesArgs(argv: string[]): { output?: string } {
+function parseGenerateTypesArgs(argv: string[]): { output?: string; client: boolean } {
   let output: string | undefined
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i]
@@ -126,7 +126,7 @@ function parseGenerateTypesArgs(argv: string[]): { output?: string } {
       output = argv[++i]
     }
   }
-  return { output }
+  return { output, client: argv.includes('--client') }
 }
 
 function parseGenerateOpenApiArgs(argv: string[]): { output?: string; check: boolean } {

@@ -77,8 +77,8 @@ takes them; and on every call `signal`, `headers` and `fetchOptions` (merged int
 - `findByID` returns `null` for a `404`, like the Local API. Every other error status throws.
 - `locale: 'all'` changes the result to the `...All` type. `depth` does not change it: a relationship stays
   `number | Author`, as in the generated types, because how deep a populated value goes also depends on access.
-- `where` is typed loosely, with the known operators but any field name. Paths such as `seo.metaTitle` and `author.name`
-  would need a type that is slow to check on a large config.
+- `where` is typed loosely, with the known operators but any field name. Paths such as `seo.metaTitle` and
+  `links.url` would need a type that is slow to check on a large config.
 
 ### 4. Uploads
 

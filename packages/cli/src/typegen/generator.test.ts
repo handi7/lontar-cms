@@ -1119,6 +1119,9 @@ async function runInvalidLocale() {
           globals: {
 
           }
+          collectionsInput: {
+            authors: AuthorInput
+          }
         }
 
         declare module '@lontar/core' {
@@ -1151,6 +1154,26 @@ async function runInvalidLocale() {
       expect(output).toContain(
         '  interface LontarCollectionsInput {\n    authors: AuthorInput\n  }',
       )
+    })
+
+    it('lists the all-locales shapes and the locale in Config', () => {
+      const output = generateTypes({
+        ...contentModelConfig,
+        globals: [{ slug: 'footer', fields: { text: { type: 'text' } } }],
+        localization: { locales: ['en', 'id'], defaultLocale: 'en' },
+      })
+      const config = output.slice(output.indexOf('export interface Config {'))
+      expect(config).toContain('  collectionsAll: {\n    authors: AuthorAllLocales')
+      expect(config).toContain('  globalsAll: {\n    footer: FooterAllLocales\n  }')
+      expect(config).toContain('  locale: Locale\n}')
+    })
+
+    it('leaves out the part for @lontar/core with `client`', () => {
+      const output = generateTypes(contentModelConfig, { client: true })
+      expect(output).toContain('export interface Config {')
+      expect(output).not.toContain('@lontar/core')
+      expect(generateTypes(contentModelConfig).startsWith(output)).toBe(true)
+      expect(compileSnippets([output])).toEqual([[]])
     })
 
     it('gives the input type another name when a collection already uses it', () => {
