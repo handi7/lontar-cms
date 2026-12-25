@@ -14,7 +14,12 @@ import {
   resolveOperationLocale,
   type ProjectLocaleContext,
 } from './locale'
-import { executeGlobalUpdate, resolveDraftFlag, resolveGlobalUpdateStatus } from './mutation'
+import {
+  executeGlobalUpdate,
+  resolveDraftFlag,
+  resolveGlobalUpdateStatus,
+  resolveLocaleOriginalGlobalDoc,
+} from './mutation'
 import {
   resolveOperationContextCache,
   type FindGlobalOperationArgs,
@@ -291,7 +296,13 @@ export async function updateGlobalOperation<T = DocumentData>(
   }
 
   const draft = resolveDraftFlag(args.global, args.draft, args.autosave)
-  const existing = await resolveOriginalGlobalDoc(args.config.db, args.global, draft)
+  const existing = await resolveLocaleOriginalGlobalDoc(
+    args.config.db,
+    args.global,
+    await resolveOriginalGlobalDoc(args.config.db, args.global, draft),
+    args.config,
+    locale,
+  )
   const writeData = await prepareGlobalWriteData(args, existing, cache, locale)
 
   const { _status: _ignoredStatus, ...cleanData } = writeData

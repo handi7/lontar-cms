@@ -346,10 +346,28 @@ export async function resolveOriginalDoc(
 
 /**
  * The original doc as the requested locale sees it, for hooks, conditions, field access and
- * webhooks. `resolveOriginalDoc` returns either the live row in the default locale or a draft
- * snapshot with `{ en, id }` dictionaries; neither is what a `?locale=id` edit should compare
- * against. The canonical original stays untouched for the draft merge and the revert data.
+ * webhooks. `resolveOriginalDoc` and `resolveOriginalGlobalDoc` return either the live row in the
+ * default locale or a draft snapshot with `{ en, id }` dictionaries; neither is what a
+ * `?locale=id` edit should compare against.
  */
+async function projectOriginalDoc(args: {
+  originalDoc: DocumentData
+  fields: Fields
+  locale: string
+  loadCanonicalRow: () => Promise<DocumentData | null>
+}): Promise<DocumentData> {
+  const { originalDoc, fields, locale } = args
+  // A draft snapshot is already canonical and is marked with `_isPublished`.
+  const canonical =
+    '_isPublished' in originalDoc ? originalDoc : ((await args.loadCanonicalRow()) ?? originalDoc)
+  return {
+    ...projectCanonicalDoc(canonical, fields, { locale, fallbackLocale: false }),
+    ...('_status' in originalDoc ? { _status: originalDoc._status } : {}),
+    ...('_isPublished' in originalDoc ? { _isPublished: originalDoc._isPublished } : {}),
+  }
+}
+
+/** The canonical original stays untouched for the draft merge and the revert data. */
 export async function resolveLocaleOriginalDoc(
   db: DatabaseAdapter,
   collection: CollectionConfig,
@@ -358,21 +376,29 @@ export async function resolveLocaleOriginalDoc(
   config: Config,
   locale?: string,
 ): Promise<DocumentData> {
-  if (!config.localization || !locale || locale === 'all') return originalDoc
-  // A draft snapshot is already canonical and is marked with `_isPublished`.
-  let canonical = originalDoc
-  if (!('_isPublished' in originalDoc) && db.findByID) {
-    canonical = (await db.findByID({ collection, id, locale: 'all' })) ?? originalDoc
-  }
-  const projected = projectCanonicalDoc(canonical, collection.fields, {
+  if (!config.localization || !locale) return originalDoc
+  return projectOriginalDoc({
+    originalDoc,
+    fields: collection.fields,
     locale,
-    fallbackLocale: false,
+    loadCanonicalRow: () => db.findByID({ collection, id, locale: 'all' }),
   })
-  return {
-    ...projected,
-    ...('_status' in originalDoc ? { _status: originalDoc._status } : {}),
-    ...('_isPublished' in originalDoc ? { _isPublished: originalDoc._isPublished } : {}),
-  }
+}
+
+export async function resolveLocaleOriginalGlobalDoc(
+  db: DatabaseAdapter,
+  global: GlobalConfig,
+  originalDoc: DocumentData | null,
+  config: Config,
+  locale?: string,
+): Promise<DocumentData | null> {
+  if (!config.localization || !locale || !originalDoc) return originalDoc
+  return projectOriginalDoc({
+    originalDoc,
+    fields: global.fields,
+    locale,
+    loadCanonicalRow: () => db.findGlobal({ global, locale: 'all' }),
+  })
 }
 
 export function resolveUpdateStatus(args: {

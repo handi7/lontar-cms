@@ -385,6 +385,8 @@ All collection and global lifecycle hooks receive `locale` in their hook argumen
 - `beforeDelete({ id, locale, req })`
 - `afterDelete({ doc, locale, req })`
 
+On an update, `originalDoc` and `previousDoc` hold the stored values of the request locale without fallback, for collections and globals. With `locale=all` they hold every locale. Conditions and field access compare against the same document (#544).
+
 #### B. Field-Level Access Control (ADR 0027)
 
 - Field access rules (`read`, `create`, `update`) execute per field and receive `locale` in context.
