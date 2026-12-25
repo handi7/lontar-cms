@@ -102,8 +102,8 @@ $ pnpm lontar doctor
 
 ```text
 Invalid Lontar config:
-  - collections.posts.fields.seo.fields.title: Text field "title" ...
-  - globals.site-settings.webhooks[0].url: ...
+  - collections.posts.fields.seo.fields.title.maxLength: text field "title" maxLength must be a positive integer.
+  - globals.site-settings.webhooks[0].url: webhooks[0].url must be a valid http or https URL.
 ```
 
 - A path is made of config keys. Collections, globals, blocks and tabs use their slug or label instead of an index, because

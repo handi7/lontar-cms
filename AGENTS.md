@@ -109,6 +109,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
 - ESLint caps `complexity` at 10 and `sonarjs/cognitive-complexity` at 15. Split the function instead of disabling the rule; if a disable is truly needed, say why in a comment next to it.
 - React components declare props as a named `interface <Component>Props`, never as an inline type on the destructured parameter. Where a component only forwards its props onward, take `props` whole, destructure what it reads in the body, and forward the rest with `{...props}`. The react-hook-form shapes (`FormControl`, `FormRegister`, `FormSetValue`, `FormWatch`) and `ControlledFieldProps<F>` live in `packages/admin/src/fields/form-types.ts`; use them instead of spelling out `Control<Record<string, unknown>>`.
 - Admin styling goes through the theme utilities that `packages/admin/src/styles.css` maps in `@theme inline` — `lt:border-border`, `lt:text-muted-foreground`, `lt:bg-card`. Never write `lt:*-[var(--lontar-…)]`: an arbitrary value accepts any name, so a token that doesn't exist produces a `var()` that silently resolves to nothing. Reach for a raw token only when it has no `@theme` mapping, and then use the v4 shorthand `lt:border-(--lontar-border)`. See #183 for what the arbitrary form cost us.
+- Config validators report problems as `issue(path, message)` from `packages/core/src/config/issues.ts`, with the path of the option that is wrong. Build paths with `at()`, `atItem()` and `under()`.
 - Record significant decisions as a new ADR in `docs/adr/NNNN-title.md` (context, decision, consequences).
 
 ## Milestones roadmap to MVP (v0.1)
@@ -292,7 +293,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #553 `docs: ADR 0036 and API for framework adapters` (done)
   - [x] #554 `docs: ADR 0037 and API for create-lontar-app and lontar doctor` (done)
   - [x] #555 `docs: ADR 0038 for the docs site` (done)
-  - [ ] #556 `core: config errors name the failing path`
+  - [x] #556 `core: config errors name the failing path` (done)
   - [ ] #557 `cli: implement lontar doctor`
   - [ ] #558 `core: generate the OpenAPI document for collections, globals and auth`
   - [ ] #559 `core, cli: custom endpoints in the OpenAPI document and lontar generate:openapi`

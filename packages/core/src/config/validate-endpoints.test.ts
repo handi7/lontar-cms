@@ -83,7 +83,7 @@ describe('endpoint validation (#464)', () => {
 
   it('names the endpoint and where it is declared', () => {
     const [issue] = issuesFor({ posts: [ep('/file/x', { name: 'bad' })] })
-    expect(issue).toContain('Collection "posts" endpoint "bad"')
+    expect(issue).toMatch(/^collections\.posts\.endpoints\.bad\.path: /)
   })
 
   it('rejects malformed paths, wildcards and trailing slashes', () => {
@@ -112,7 +112,7 @@ describe('endpoint validation (#464)', () => {
     const issues = issuesFor({
       root: [ep('/a', { name: 'same' }), ep('/b', { name: 'same' }), ep('/a', { name: 'again' })],
     })
-    expect(issues.some((i) => i.includes('name is used twice'))).toBe(true)
+    expect(issues.some((i) => i.includes('"same" is used twice'))).toBe(true)
     expect(issues.some((i) => i.includes('declared twice'))).toBe(true)
   })
 

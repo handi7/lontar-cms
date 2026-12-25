@@ -103,6 +103,16 @@ export default defineConfig({
 })
 ```
 
+`defineConfig` checks the whole config and throws a `LontarConfigError` that lists every problem with its path:
+
+```text
+Invalid Lontar config:
+  - collections.posts.fields.seo.fields.title.maxLength: text field "title" maxLength must be a positive integer.
+  - collections.posts.fields.author: relationship field "author" refers to unknown collection "writers".
+```
+
+In code, `error.details` has the `path` and `message` of each problem.
+
 ### Database adapters
 
 Lontar supports MySQL and PostgreSQL via dedicated adapters:

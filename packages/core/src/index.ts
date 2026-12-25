@@ -7,6 +7,7 @@ export {
   RESERVED_IDENTIFIERS,
   RESERVED_SLUGS,
 } from './config/define-config'
+export type { ConfigIssue } from './config/issues'
 export { toClientCollection, toClientConfig, toClientGlobal } from './config/to-client-config'
 export {
   CLIENT_CONFIG_VERSION,

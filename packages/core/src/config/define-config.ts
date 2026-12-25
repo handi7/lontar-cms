@@ -24,6 +24,7 @@ import type {
 import { flattenFields, isLayoutField } from '../fields/flatten'
 import type { DatabaseAdapter } from '../database/adapter'
 import { validateSort, validateWhere } from '../query/validator'
+import { at, atItem, formatIssue, issue, under, type ConfigIssue } from './issues'
 import type {
   CollectionConfig,
   Config,
@@ -34,6 +35,7 @@ import type {
 import { validateAdminConfig } from './validate-admin'
 import { validateActions } from './validate-actions'
 import { validateEndpoints } from './validate-endpoints'
+import { nestedFields, validateShape } from './validate-shape'
 
 const SLUG = /^[a-z][a-z0-9-]*$/
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -81,12 +83,18 @@ const TEXT_LIKE_FIELD_TYPES = new Set(['text', 'textarea', 'email', 'select'])
 export const MAX_VARCHAR_LENGTH = 16383
 
 export class LontarConfigError extends Error {
+  /** Every problem as one line of text, starting with its path. */
   readonly issues: readonly string[]
+  /** The same problems, with the path and the message apart. */
+  readonly details: readonly ConfigIssue[]
 
-  constructor(issues: readonly string[]) {
-    super(`Invalid Lontar config:\n${issues.map((issue) => `  - ${issue}`).join('\n')}`)
+  constructor(issues: readonly (string | ConfigIssue)[]) {
+    const details = issues.map((item) => (typeof item === 'string' ? issue('', item) : item))
+    const lines = details.map(formatIssue)
+    super(`Invalid Lontar config:\n${lines.map((line) => `  - ${line}`).join('\n')}`)
     this.name = 'LontarConfigError'
-    this.issues = issues
+    this.issues = lines
+    this.details = details
   }
 }
 
@@ -103,12 +111,15 @@ export function defineConfig<C extends Config>(config: C): C {
   return config
 }
 
-function validateConfig(config: Config): string[] {
+function validateConfig(config: Config): ConfigIssue[] {
   const issues = validateSecret(config.secret)
   issues.push(...validateAuth(config.auth))
-  issues.push(...validatePagination('Config', config.pagination))
+  issues.push(...validatePagination('', config.pagination))
   const { issues: localizationIssues, hasLocalization } = validateLocalization(config.localization)
   issues.push(...localizationIssues)
+  // The checks below read into collections and fields, so they need those to have the right shape.
+  const shapeIssues = validateShape(config)
+  if (shapeIssues.length > 0) return [...issues, ...shapeIssues]
   const { issues: collectionIssues, collectionMap } = validateCollections(
     config.collections,
     config.db,
@@ -130,30 +141,40 @@ function isValidLocaleCode(code: string): boolean {
   return LOCALE_CODE_REGEX.test(code) && code.length <= 10 && !code.includes('_')
 }
 
-function validateStringLocale(code: string, raw: string, validCodes: Set<string>): string[] {
+function validateStringLocale(code: string, raw: string, validCodes: Set<string>): ConfigIssue[] {
   if (!code || !isValidLocaleCode(code)) {
     return [
-      `Locale code "${raw}" is invalid. Codes must match format (e.g. "en", "id", "en-US", "zh-CN") and be at most 10 characters without underscores.`,
+      issue(
+        'localization.locales',
+        `Locale code "${raw}" is invalid. Codes must match format (e.g. "en", "id", "en-US", "zh-CN") and be at most 10 characters without underscores.`,
+      ),
     ]
   }
   if (validCodes.has(code)) {
-    return [`Duplicate locale code "${code}" in localization.locales.`]
+    return [
+      issue('localization.locales', `Duplicate locale code "${code}" in localization.locales.`),
+    ]
   }
   validCodes.add(code)
   return []
 }
 
-function validateObjectLocale(obj: Record<string, unknown>, validCodes: Set<string>): string[] {
+function validateObjectLocale(
+  obj: Record<string, unknown>,
+  validCodes: Set<string>,
+): ConfigIssue[] {
   const code = typeof obj.code === 'string' ? obj.code.trim() : ''
   const issues = validateStringLocale(code, String(obj.code), validCodes)
   if (issues.length > 0) return issues
   if (obj.label !== undefined && (typeof obj.label !== 'string' || !obj.label.trim())) {
-    return [`Locale label for code "${code}" must be a non-empty string.`]
+    return [
+      issue('localization.locales', `Locale label for code "${code}" must be a non-empty string.`),
+    ]
   }
   return []
 }
 
-function validateLocaleItem(item: unknown, validCodes: Set<string>): string[] {
+function validateLocaleItem(item: unknown, validCodes: Set<string>): ConfigIssue[] {
   if (typeof item === 'string') {
     return validateStringLocale(item.trim(), item, validCodes)
   }
@@ -162,23 +183,35 @@ function validateLocaleItem(item: unknown, validCodes: Set<string>): string[] {
     return validateObjectLocale(item as Record<string, unknown>, validCodes)
   }
 
-  return ['Each locale in `localization.locales` must be a string code or { code, label } object.']
+  return [
+    issue(
+      'localization.locales',
+      'Each locale in `localization.locales` must be a string code or { code, label } object.',
+    ),
+  ]
 }
 
-function validateLocaleList(locales: unknown): { issues: string[]; validCodes: Set<string> } {
+function validateLocaleList(locales: unknown): { issues: ConfigIssue[]; validCodes: Set<string> } {
   if (!Array.isArray(locales)) {
     return {
-      issues: ['`localization.locales` must be an array of locale codes or locale objects.'],
+      issues: [
+        issue(
+          'localization.locales',
+          '`localization.locales` must be an array of locale codes or locale objects.',
+        ),
+      ],
       validCodes: new Set(),
     }
   }
   if (locales.length === 0) {
     return {
-      issues: ['`localization.locales` must contain at least one locale.'],
+      issues: [
+        issue('localization.locales', '`localization.locales` must contain at least one locale.'),
+      ],
       validCodes: new Set(),
     }
   }
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   const validCodes = new Set<string>()
   for (const item of locales) {
     issues.push(...validateLocaleItem(item, validCodes))
@@ -186,72 +219,97 @@ function validateLocaleList(locales: unknown): { issues: string[]; validCodes: S
   return { issues, validCodes }
 }
 
-function validateDefaultLocale(defaultLocale: unknown, validCodes: Set<string>): string[] {
+function validateDefaultLocale(defaultLocale: unknown, validCodes: Set<string>): ConfigIssue[] {
   if (typeof defaultLocale !== 'string' || !defaultLocale.trim()) {
-    return ['`localization.defaultLocale` must be a non-empty string.']
+    return [
+      issue(
+        'localization.defaultLocale',
+        '`localization.defaultLocale` must be a non-empty string.',
+      ),
+    ]
   }
   if (validCodes.size > 0 && !validCodes.has(defaultLocale)) {
-    return [`Default locale "${defaultLocale}" is not in localization.locales.`]
+    return [
+      issue(
+        'localization.defaultLocale',
+        `Default locale "${defaultLocale}" is not in localization.locales.`,
+      ),
+    ]
   }
   return []
 }
 
 function validateLocalization(localization: unknown): {
-  issues: string[]
+  issues: ConfigIssue[]
   hasLocalization: boolean
 } {
   if (localization === undefined) {
     return { issues: [], hasLocalization: false }
   }
   if (typeof localization !== 'object' || localization === null || Array.isArray(localization)) {
-    return { issues: ['`localization` must be an object.'], hasLocalization: true }
+    return {
+      issues: [issue('localization', '`localization` must be an object.')],
+      hasLocalization: true,
+    }
   }
   const loc = localization as Record<string, unknown>
   const { issues, validCodes } = validateLocaleList(loc.locales)
   issues.push(...validateDefaultLocale(loc.defaultLocale, validCodes))
 
   if (loc.fallback !== undefined && typeof loc.fallback !== 'boolean') {
-    issues.push('`localization.fallback` must be a boolean.')
+    issues.push(issue('localization.fallback', '`localization.fallback` must be a boolean.'))
   }
 
   return { issues, hasLocalization: true }
 }
 
-function validateStorage(config: Config): string[] {
+function validateStorage(config: Config): ConfigIssue[] {
   const hasUpload = config.collections.some((c) => Boolean(c.upload))
   if (hasUpload && !config.storage) {
     return [
-      'A collection has `upload` enabled, but no `storage` adapter was provided in defineConfig({ storage: ... }).',
+      issue(
+        'storage',
+        'A collection has `upload` enabled, but no `storage` adapter was provided in defineConfig({ storage: ... }).',
+      ),
     ]
   }
   return []
 }
 
-function validateSecret(secret: unknown): string[] {
+function validateSecret(secret: unknown): ConfigIssue[] {
   if (typeof secret === 'string' && secret.length > 0) return []
   return [
-    '`secret` must be a non-empty string. Check that the environment variable it reads is set.',
+    issue(
+      'secret',
+      '`secret` must be a non-empty string. Check that the environment variable it reads is set.',
+    ),
   ]
 }
 
-function validateRoleList(roles: unknown): { issues: string[]; effectiveRoles: string[] } {
+function validateRoleList(roles: unknown): { issues: ConfigIssue[]; effectiveRoles: string[] } {
   if (roles === undefined) {
     return { issues: [], effectiveRoles: ['admin', 'editor'] }
   }
   if (!Array.isArray(roles)) {
-    return { issues: ['`auth.roles` must be an array of role name strings.'], effectiveRoles: [] }
+    return {
+      issues: [issue('auth.roles', '`auth.roles` must be an array of role name strings.')],
+      effectiveRoles: [],
+    }
   }
   if (roles.length === 0) {
-    return { issues: ['`auth.roles` must contain at least one role.'], effectiveRoles: [] }
+    return {
+      issues: [issue('auth.roles', '`auth.roles` must contain at least one role.')],
+      effectiveRoles: [],
+    }
   }
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   const seen = new Set<string>()
   const validatedRoles: string[] = []
   for (const role of roles) {
     if (typeof role !== 'string' || !role.trim()) {
-      issues.push('Each role in `auth.roles` must be a non-empty string.')
+      issues.push(issue('auth.roles', 'Each role in `auth.roles` must be a non-empty string.'))
     } else if (seen.has(role)) {
-      issues.push(`Role "${role}" is duplicated in auth.roles.`)
+      issues.push(issue('auth.roles', `Role "${role}" is duplicated in auth.roles.`))
     } else {
       seen.add(role)
       validatedRoles.push(role)
@@ -264,42 +322,53 @@ function validateDefaultRole(
   defaultRole: unknown,
   roles: string[],
   rolesProvided: boolean,
-): string[] {
+): ConfigIssue[] {
   if (defaultRole !== undefined) {
     if (typeof defaultRole !== 'string' || !defaultRole.trim()) {
-      return ['`auth.defaultRole` must be a non-empty string.']
+      return [issue('auth.defaultRole', '`auth.defaultRole` must be a non-empty string.')]
     }
     if (!roles.includes(defaultRole)) {
-      return [`Default role "${defaultRole}" is not in auth.roles.`]
+      return [issue('auth.defaultRole', `Default role "${defaultRole}" is not in auth.roles.`)]
     }
     return []
   }
   if (rolesProvided && !roles.includes('editor')) {
-    return ['Default role "editor" is not in auth.roles. Specify auth.defaultRole.']
+    return [
+      issue(
+        'auth.defaultRole',
+        'Default role "editor" is not in auth.roles. Specify auth.defaultRole.',
+      ),
+    ]
   }
   return []
 }
 
-function validateAdminRole(adminRole: unknown, roles: string[], rolesProvided: boolean): string[] {
+function validateAdminRole(
+  adminRole: unknown,
+  roles: string[],
+  rolesProvided: boolean,
+): ConfigIssue[] {
   if (adminRole !== undefined) {
     if (typeof adminRole !== 'string' || !adminRole.trim()) {
-      return ['`auth.adminRole` must be a non-empty string.']
+      return [issue('auth.adminRole', '`auth.adminRole` must be a non-empty string.')]
     }
     if (!roles.includes(adminRole)) {
-      return [`Admin role "${adminRole}" is not in auth.roles.`]
+      return [issue('auth.adminRole', `Admin role "${adminRole}" is not in auth.roles.`)]
     }
     return []
   }
   if (rolesProvided && !roles.includes('admin')) {
-    return ['Admin role "admin" is not in auth.roles. Specify auth.adminRole.']
+    return [
+      issue('auth.adminRole', 'Admin role "admin" is not in auth.roles. Specify auth.adminRole.'),
+    ]
   }
   return []
 }
 
-function validateAuth(auth: Config['auth']): string[] {
+function validateAuth(auth: Config['auth']): ConfigIssue[] {
   if (auth === undefined) return []
   if (typeof auth !== 'object' || auth === null || Array.isArray(auth)) {
-    return ['`auth` must be an object.']
+    return [issue('auth', '`auth` must be an object.')]
   }
   const { issues, effectiveRoles } = validateRoleList(auth.roles)
   const rolesProvided = auth.roles !== undefined
@@ -308,18 +377,27 @@ function validateAuth(auth: Config['auth']): string[] {
   return issues
 }
 
+function slugPath(kind: 'Collection' | 'Global', slug: string): string {
+  return `${at(kind === 'Collection' ? 'collections' : 'globals', slug)}.slug`
+}
+
 function checkIdentifierCollision(
   identifiers: Map<string, string>,
   slug: string,
   kind: 'Collection' | 'Global',
-): string | null {
+): ConfigIssue[] {
   const identifier = slugToIdentifier(slug)
   const existing = identifiers.get(identifier)
   if (existing && existing !== slug) {
-    return `${kind} slug "${slug}" generates identifier "${identifier}" which collides with "${existing}".`
+    return [
+      issue(
+        slugPath(kind, slug),
+        `${kind} slug "${slug}" generates identifier "${identifier}" which collides with "${existing}".`,
+      ),
+    ]
   }
   identifiers.set(identifier, slug)
-  return null
+  return []
 }
 
 function validateCollections(
@@ -328,27 +406,31 @@ function validateCollections(
   hasLocalization = false,
   localization?: LocalizationConfig,
 ): {
-  issues: string[]
+  issues: ConfigIssue[]
   collectionMap: Map<string, CollectionConfig>
 } {
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   const slugs = new Set<string>()
   const identifiers = new Map<string, string>()
   const collectionMap = new Map<string, CollectionConfig>()
   for (const collection of collections) {
     if (slugs.has(collection.slug)) {
-      issues.push(`Collection slug "${collection.slug}" is used twice.`)
+      issues.push(
+        issue(
+          slugPath('Collection', collection.slug),
+          `Collection slug "${collection.slug}" is used twice.`,
+        ),
+      )
     }
     slugs.add(collection.slug)
-    const collision = checkIdentifierCollision(identifiers, collection.slug, 'Collection')
-    if (collision) issues.push(collision)
+    issues.push(...checkIdentifierCollision(identifiers, collection.slug, 'Collection'))
     collectionMap.set(collection.slug, collection)
     issues.push(...validateCollection(collection, dbAdapter, hasLocalization))
   }
   for (const collection of collections) {
     issues.push(
       ...validateFieldTargets(
-        `Collection "${collection.slug}"`,
+        `${at('collections', collection.slug)}.fields`,
         collection.fields,
         collectionMap,
         collection.slug,
@@ -364,9 +446,9 @@ function validateGlobals(
   collectionMap: Map<string, CollectionConfig>,
   dbAdapter?: DatabaseAdapter,
   hasLocalization = false,
-): string[] {
+): ConfigIssue[] {
   if (!globals) return []
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   const seen = new Set<string>()
   const identifiers = new Map<string, string>()
   for (const [slug] of collectionMap) {
@@ -374,18 +456,51 @@ function validateGlobals(
   }
   for (const global of globals) {
     if (seen.has(global.slug)) {
-      issues.push(`Global slug "${global.slug}" is used twice.`)
+      issues.push(
+        issue(slugPath('Global', global.slug), `Global slug "${global.slug}" is used twice.`),
+      )
     }
     if (collectionMap.has(global.slug)) {
-      issues.push(`Global slug "${global.slug}" collides with a collection slug.`)
+      issues.push(
+        issue(
+          slugPath('Global', global.slug),
+          `Global slug "${global.slug}" collides with a collection slug.`,
+        ),
+      )
     }
-    const collision = checkIdentifierCollision(identifiers, global.slug, 'Global')
-    if (collision) issues.push(collision)
+    issues.push(...checkIdentifierCollision(identifiers, global.slug, 'Global'))
     seen.add(global.slug)
     issues.push(...validateGlobal(global, dbAdapter, hasLocalization))
-    issues.push(...validateFieldTargets(`Global "${global.slug}"`, global.fields, collectionMap))
+    issues.push(
+      ...validateFieldTargets(`${at('globals', global.slug)}.fields`, global.fields, collectionMap),
+    )
   }
   return issues
+}
+
+function validateFieldTarget(
+  where: string,
+  name: string,
+  field: Field,
+  collectionMap: Map<string, CollectionConfig>,
+  currentCollectionSlug?: string,
+  localization?: LocalizationConfig,
+): ConfigIssue[] {
+  if (field.type === 'upload') return validateUploadTarget(where, name, field, collectionMap)
+  if (field.type === 'relationship') {
+    return validateRelationshipTarget(where, name, field, collectionMap)
+  }
+  if (field.type === 'join') {
+    return validateJoinTarget(
+      where,
+      name,
+      field,
+      currentCollectionSlug,
+      collectionMap,
+      localization,
+    )
+  }
+  return []
 }
 
 function validateFieldTargets(
@@ -394,49 +509,19 @@ function validateFieldTargets(
   collectionMap: Map<string, CollectionConfig>,
   currentCollectionSlug?: string,
   localization?: LocalizationConfig,
-): string[] {
-  const issues: string[] = []
-  for (const [name, field] of Object.entries(flattenFields(fields))) {
-    if (field.type === 'upload') {
-      issues.push(...validateUploadTarget(where, name, field, collectionMap))
-    } else if (field.type === 'relationship') {
-      issues.push(...validateRelationshipTarget(where, name, field, collectionMap))
-    } else if (field.type === 'join') {
-      issues.push(
-        ...validateJoinTarget(
-          where,
-          name,
-          field,
-          currentCollectionSlug,
-          collectionMap,
-          localization,
-        ),
-      )
-    } else if (field.type === 'group' || field.type === 'array') {
-      issues.push(
-        ...validateFieldTargets(
-          where,
-          field.fields,
-          collectionMap,
-          currentCollectionSlug,
-          localization,
-        ),
-      )
-    } else if (field.type === 'blocks') {
-      for (const block of field.blocks) {
-        issues.push(
-          ...validateFieldTargets(
-            where,
-            block.fields,
-            collectionMap,
-            currentCollectionSlug,
-            localization,
-          ),
-        )
-      }
-    }
-  }
-  return issues
+): ConfigIssue[] {
+  return Object.entries(fields).flatMap(([name, field]) => [
+    ...validateFieldTarget(where, name, field, collectionMap, currentCollectionSlug, localization),
+    ...nestedFields(at(where, name), field).flatMap((nested) =>
+      validateFieldTargets(
+        nested.path,
+        nested.fields,
+        collectionMap,
+        currentCollectionSlug,
+        localization,
+      ),
+    ),
+  ])
 }
 
 function resolveJoinOnField(fields: Record<string, Field>, on: string): Field | undefined {
@@ -462,18 +547,26 @@ function validateJoinTargetQuery(
   field: JoinField,
   targetCol: CollectionConfig,
   localization?: LocalizationConfig,
-): string[] {
-  const issues: string[] = []
+): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (typeof field.sort === 'string' && field.sort.trim()) {
-    for (const issue of validateSort(field.sort, targetCol, localization)) {
+    for (const problem of validateSort(field.sort, targetCol, localization)) {
       issues.push(
-        `${where}: join field "${name}" has invalid sort "${field.sort}": ${issue.message}`,
+        issue(
+          `${at(where, name)}.sort`,
+          `join field "${name}" has invalid sort "${field.sort}": ${problem.message}`,
+        ),
       )
     }
   }
   if (field.where && typeof field.where === 'object' && !Array.isArray(field.where)) {
-    for (const issue of validateWhere(field.where, targetCol, localization)) {
-      issues.push(`${where}: join field "${name}" has invalid where: ${issue.message}`)
+    for (const problem of validateWhere(field.where, targetCol, localization)) {
+      issues.push(
+        issue(
+          `${at(where, name)}.where`,
+          `join field "${name}" has invalid where: ${problem.message}`,
+        ),
+      )
     }
   }
   return issues
@@ -485,17 +578,23 @@ function validateJoinRelationTarget(
   field: JoinField,
   currentCollectionSlug: string,
   targetCol: CollectionConfig,
-): string[] {
+): ConfigIssue[] {
   if (typeof field.on !== 'string' || !field.on.trim()) return []
   const targetField = resolveJoinOnField(targetCol.fields, field.on)
   if (!targetField) {
     return [
-      `${where}: join field "${name}" refers to unknown field "${field.on}" on collection "${field.collection}".`,
+      issue(
+        at(where, name),
+        `join field "${name}" refers to unknown field "${field.on}" on collection "${field.collection}".`,
+      ),
     ]
   }
   if (targetField.type !== 'relationship') {
     return [
-      `${where}: join field "${name}" field "${field.on}" on collection "${field.collection}" must be a relationship field, got "${targetField.type}".`,
+      issue(
+        at(where, name),
+        `join field "${name}" field "${field.on}" on collection "${field.collection}" must be a relationship field, got "${targetField.type}".`,
+      ),
     ]
   }
   const targets = Array.isArray(targetField.relationTo)
@@ -503,7 +602,10 @@ function validateJoinRelationTarget(
     : [targetField.relationTo]
   if (!targets.includes(currentCollectionSlug)) {
     return [
-      `${where}: join field "${name}" field "${field.on}" on collection "${field.collection}" does not relate to "${currentCollectionSlug}".`,
+      issue(
+        at(where, name),
+        `join field "${name}" field "${field.on}" on collection "${field.collection}" does not relate to "${currentCollectionSlug}".`,
+      ),
     ]
   }
   return []
@@ -516,14 +618,21 @@ function validateJoinTarget(
   currentCollectionSlug: string | undefined,
   collectionMap: Map<string, CollectionConfig>,
   localization?: LocalizationConfig,
-): string[] {
+): ConfigIssue[] {
   if (!currentCollectionSlug) {
-    return [`${where}: join field "${name}" is only supported on collections, not globals.`]
+    return [
+      issue(at(where, name), `join field "${name}" is only supported on collections, not globals.`),
+    ]
   }
   if (typeof field.collection !== 'string' || !field.collection.trim()) return []
   const targetCol = collectionMap.get(field.collection)
   if (!targetCol) {
-    return [`${where}: join field "${name}" refers to unknown collection "${field.collection}".`]
+    return [
+      issue(
+        at(where, name),
+        `join field "${name}" refers to unknown collection "${field.collection}".`,
+      ),
+    ]
   }
   const relationIssues = validateJoinRelationTarget(
     where,
@@ -541,14 +650,22 @@ function validateUploadTarget(
   name: string,
   field: UploadField,
   collectionMap: Map<string, CollectionConfig>,
-): string[] {
+): ConfigIssue[] {
   const target = collectionMap.get(field.relationTo)
   if (!target) {
-    return [`${where}: upload field "${name}" refers to unknown collection "${field.relationTo}".`]
+    return [
+      issue(
+        at(where, name),
+        `upload field "${name}" refers to unknown collection "${field.relationTo}".`,
+      ),
+    ]
   }
   if (!target.upload) {
     return [
-      `${where}: upload field "${name}" refers to collection "${field.relationTo}" which does not have upload enabled.`,
+      issue(
+        at(where, name),
+        `upload field "${name}" refers to collection "${field.relationTo}" which does not have upload enabled.`,
+      ),
     ]
   }
   return []
@@ -559,24 +676,35 @@ function validatePolymorphicTargets(
   name: string,
   relationTo: readonly string[],
   collectionMap: Map<string, CollectionConfig>,
-): string[] {
+): ConfigIssue[] {
   if (relationTo.length === 0) {
     return [
-      `${where}: relationship field "${name}" must specify at least one collection in "relationTo".`,
+      issue(
+        at(where, name),
+        `relationship field "${name}" must specify at least one collection in "relationTo".`,
+      ),
     ]
   }
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   const seen = new Set<string>()
   for (const slug of relationTo) {
     if (seen.has(slug)) {
       issues.push(
-        `${where}: relationship field "${name}" has duplicate collection "${slug}" in "relationTo".`,
+        issue(
+          at(where, name),
+          `relationship field "${name}" has duplicate collection "${slug}" in "relationTo".`,
+        ),
       )
       continue
     }
     seen.add(slug)
     if (!collectionMap.has(slug)) {
-      issues.push(`${where}: relationship field "${name}" refers to unknown collection "${slug}".`)
+      issues.push(
+        issue(
+          at(where, name),
+          `relationship field "${name}" refers to unknown collection "${slug}".`,
+        ),
+      )
     }
   }
   return issues
@@ -587,13 +715,18 @@ function validateRelationshipTarget(
   name: string,
   field: RelationshipField,
   collectionMap: Map<string, CollectionConfig>,
-): string[] {
+): ConfigIssue[] {
   if (Array.isArray(field.relationTo)) {
     return validatePolymorphicTargets(where, name, field.relationTo, collectionMap)
   }
   const slug = field.relationTo as string
   if (!collectionMap.has(slug)) {
-    return [`${where}: relationship field "${name}" refers to unknown collection "${slug}".`]
+    return [
+      issue(
+        at(where, name),
+        `relationship field "${name}" refers to unknown collection "${slug}".`,
+      ),
+    ]
   }
   return []
 }
@@ -602,14 +735,14 @@ function validateCollection(
   collection: CollectionConfig,
   dbAdapter?: DatabaseAdapter,
   hasLocalization = false,
-): string[] {
-  const where = `Collection "${collection.slug}"`
+): ConfigIssue[] {
+  const where = at('collections', collection.slug)
   const isUpload = Boolean(collection.upload)
   const hasVersions = Boolean(collection.versions)
   return [
     ...validateSlug(collection.slug, 'Collection'),
     ...validateFields(
-      where,
+      `${where}.fields`,
       collection.fields,
       isUpload,
       1,
@@ -625,43 +758,50 @@ function validateCollection(
   ]
 }
 
-function validateAutosave(where: string, autosave: unknown): string[] {
+function validateAutosave(where: string, autosave: unknown): ConfigIssue[] {
   if (autosave === undefined) return []
   if (typeof autosave === 'boolean') return []
   if (typeof autosave !== 'object' || autosave === null || Array.isArray(autosave)) {
-    return [`${where}: autosave must be a boolean or an object.`]
+    return [issue(`${where}.autosave`, `autosave must be a boolean or an object.`)]
   }
   const obj = autosave as Record<string, unknown>
   if (obj.interval !== undefined) {
     if (typeof obj.interval !== 'number' || !Number.isInteger(obj.interval) || obj.interval < 500) {
-      return [`${where}: autosave.interval must be an integer of at least 500ms.`]
+      return [
+        issue(
+          `${where}.autosave.interval`,
+          `autosave.interval must be an integer of at least 500ms.`,
+        ),
+      ]
     }
   }
   return []
 }
 
-function validateDrafts(where: string, drafts: unknown): string[] {
+function validateDrafts(where: string, drafts: unknown): ConfigIssue[] {
   if (drafts === undefined) return []
   if (typeof drafts === 'boolean') return []
   if (typeof drafts === 'object' && drafts !== null && !Array.isArray(drafts)) {
     const d = drafts as Record<string, unknown>
-    return validateAutosave(`${where}: versions.drafts`, d.autosave)
+    return validateAutosave(`${where}.versions.drafts`, d.autosave)
   }
-  return [`${where}: versions.drafts must be a boolean or an object.`]
+  return [issue(`${where}.versions.drafts`, `versions.drafts must be a boolean or an object.`)]
 }
 
-function validateMaxPerDoc(where: string, maxPerDoc: unknown): string[] {
+function validateMaxPerDoc(where: string, maxPerDoc: unknown): ConfigIssue[] {
   if (maxPerDoc === undefined) return []
   if (typeof maxPerDoc !== 'number' || !Number.isInteger(maxPerDoc) || maxPerDoc < 0) {
-    return [`${where}: versions.maxPerDoc must be a non-negative integer.`]
+    return [
+      issue(`${where}.versions.maxPerDoc`, `versions.maxPerDoc must be a non-negative integer.`),
+    ]
   }
   return []
 }
 
-function validateVersions(where: string, versions?: unknown): string[] {
+function validateVersions(where: string, versions?: unknown): ConfigIssue[] {
   if (versions === undefined || versions === null) return []
   if (typeof versions !== 'object' || Array.isArray(versions)) {
-    return [`${where}: \`versions\` must be an object.`]
+    return [issue(`${where}.versions`, `\`versions\` must be an object.`)]
   }
   const v = versions as Record<string, unknown>
   const draftsEnabled = Boolean(
@@ -670,12 +810,14 @@ function validateVersions(where: string, versions?: unknown): string[] {
 
   const issues = [
     ...validateDrafts(where, v.drafts),
-    ...validateAutosave(`${where}: versions`, v.autosave),
+    ...validateAutosave(`${where}.versions`, v.autosave),
     ...validateMaxPerDoc(where, v.maxPerDoc),
   ]
 
   if (v.autosave !== undefined && !draftsEnabled) {
-    issues.push(`${where}: versions.autosave requires drafts to be enabled.`)
+    issues.push(
+      issue(`${where}.versions.autosave`, `versions.autosave requires drafts to be enabled.`),
+    )
   }
 
   return issues
@@ -685,15 +827,20 @@ function validatePaginationBound(
   where: string,
   key: 'defaultLimit' | 'maxLimit',
   value: number | undefined,
-): string[] {
+): ConfigIssue[] {
   if (value === undefined) return []
   if (!Number.isInteger(value) || value <= 0) {
-    return [`${where}: pagination.${key} must be a positive integer.`]
+    return [
+      issue(under(where, `pagination.${key}`), `pagination.${key} must be a positive integer.`),
+    ]
   }
   return []
 }
 
-function validatePagination(where: string, pagination: PaginationConfig | undefined): string[] {
+function validatePagination(
+  where: string,
+  pagination: PaginationConfig | undefined,
+): ConfigIssue[] {
   if (!pagination) return []
   const issues = [
     ...validatePaginationBound(where, 'defaultLimit', pagination.defaultLimit),
@@ -702,7 +849,10 @@ function validatePagination(where: string, pagination: PaginationConfig | undefi
   const { defaultLimit, maxLimit } = pagination
   if (defaultLimit !== undefined && maxLimit !== undefined && defaultLimit > maxLimit) {
     issues.push(
-      `${where}: pagination.defaultLimit (${defaultLimit}) cannot be greater than pagination.maxLimit (${maxLimit}).`,
+      issue(
+        under(where, `pagination.defaultLimit`),
+        `pagination.defaultLimit (${defaultLimit}) cannot be greater than pagination.maxLimit (${maxLimit}).`,
+      ),
     )
   }
   return issues
@@ -712,12 +862,20 @@ function validateGlobal(
   global: GlobalConfig,
   dbAdapter?: DatabaseAdapter,
   hasLocalization = false,
-): string[] {
-  const where = `Global "${global.slug}"`
+): ConfigIssue[] {
+  const where = at('globals', global.slug)
   const hasVersions = Boolean(global.versions)
   return [
     ...validateSlug(global.slug, 'Global'),
-    ...validateFields(where, global.fields, false, 1, hasVersions, dbAdapter, hasLocalization),
+    ...validateFields(
+      `${where}.fields`,
+      global.fields,
+      false,
+      1,
+      hasVersions,
+      dbAdapter,
+      hasLocalization,
+    ),
     ...validateVersions(where, global.versions),
     ...validatePreview(where, global.admin?.preview),
     ...validateActions(where, global.admin?.actions, global.endpoints, true),
@@ -732,30 +890,44 @@ function validateFieldLocalization(
   field: Field,
   hasLocalization: boolean,
   containerLocalized: boolean,
-): string[] {
+): ConfigIssue[] {
   if (field.type === 'tabs' || field.type === 'row' || field.type === 'collapsible') {
     if ((field as unknown as { localized?: boolean }).localized) {
       return [
-        `${where}: layout field "${name}" (${field.type}) cannot be localized. Set localized on its child fields instead.`,
+        issue(
+          at(where, name),
+          `layout field "${name}" (${field.type}) cannot be localized. Set localized on its child fields instead.`,
+        ),
       ]
     }
     return []
   }
   if (field.type === 'join') {
     if ((field as unknown as { localized?: boolean }).localized) {
-      return [`${where}: join field "${name}" cannot be localized because it holds no stored data.`]
+      return [
+        issue(
+          at(where, name),
+          `join field "${name}" cannot be localized because it holds no stored data.`,
+        ),
+      ]
     }
     return []
   }
   if (!field.localized) return []
   if (!hasLocalization) {
     return [
-      `${where}: field "${name}" has localized: true, but localization is not configured in defineConfig({ localization: ... }).`,
+      issue(
+        at(where, name),
+        `field "${name}" has localized: true, but localization is not configured in defineConfig({ localization: ... }).`,
+      ),
     ]
   }
   if (containerLocalized) {
     return [
-      `${where}: field "${name}" cannot be localized because its parent container is already localized.`,
+      issue(
+        at(where, name),
+        `field "${name}" cannot be localized because its parent container is already localized.`,
+      ),
     ]
   }
   return []
@@ -763,36 +935,47 @@ function validateFieldLocalization(
 
 interface ScopeFieldItem {
   name: string
+  /** Config path, for the issue. */
+  at: string
+  /** Where it was declared, for the message. */
   path: string
   isLayout: boolean
 }
 
 function collectScopeFields(
+  where: string,
   fields: Record<string, Field>,
   currentPath: string,
   collected: ScopeFieldItem[],
 ): void {
   for (const [name, field] of Object.entries(fields)) {
     const fieldPath = currentPath ? `${currentPath} -> field "${name}"` : `field "${name}"`
+    const itemPath = at(where, name)
     if (field.type === 'tabs') {
-      collected.push({ name, path: fieldPath, isLayout: true })
-      for (const tab of field.tabs ?? []) {
-        collectScopeFields(tab.fields ?? {}, `${fieldPath} -> tab "${tab.label}"`, collected)
+      collected.push({ name, at: itemPath, path: fieldPath, isLayout: true })
+      for (const [index, tab] of (field.tabs ?? []).entries()) {
+        const tabPath = atItem(`${itemPath}.tabs`, tab.label, index)
+        collectScopeFields(
+          `${tabPath}.fields`,
+          tab.fields ?? {},
+          `${fieldPath} -> tab "${tab.label}"`,
+          collected,
+        )
       }
     } else if (field.type === 'row' || field.type === 'collapsible') {
-      collected.push({ name, path: fieldPath, isLayout: true })
-      collectScopeFields(field.fields ?? {}, fieldPath, collected)
+      collected.push({ name, at: itemPath, path: fieldPath, isLayout: true })
+      collectScopeFields(`${itemPath}.fields`, field.fields ?? {}, fieldPath, collected)
     } else {
-      collected.push({ name, path: fieldPath, isLayout: false })
+      collected.push({ name, at: itemPath, path: fieldPath, isLayout: false })
     }
   }
 }
 
-function validateScopeFieldCollisions(where: string, fields: Record<string, Field>): string[] {
+function validateScopeFieldCollisions(where: string, fields: Record<string, Field>): ConfigIssue[] {
   const collected: ScopeFieldItem[] = []
-  collectScopeFields(fields, '', collected)
+  collectScopeFields(where, fields, '', collected)
 
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   const dataFieldMap = new Map<string, string>()
   const layoutFieldMap = new Map<string, string>()
 
@@ -801,7 +984,10 @@ function validateScopeFieldCollisions(where: string, fields: Record<string, Fiel
       if (layoutFieldMap.has(item.name)) {
         const prevPath = layoutFieldMap.get(item.name)!
         issues.push(
-          `${where}: duplicate layout field key "${item.name}" in the same scope (declared in ${prevPath} and ${item.path}).`,
+          issue(
+            item.at,
+            `duplicate layout field key "${item.name}" in the same scope (declared in ${prevPath} and ${item.path}).`,
+          ),
         )
       } else {
         layoutFieldMap.set(item.name, item.path)
@@ -810,7 +996,10 @@ function validateScopeFieldCollisions(where: string, fields: Record<string, Fiel
       if (dataFieldMap.has(item.name)) {
         const prevPath = dataFieldMap.get(item.name)!
         issues.push(
-          `${where}: duplicate field name "${item.name}" in the same scope (declared in ${prevPath} and ${item.path}).`,
+          issue(
+            item.at,
+            `duplicate field name "${item.name}" in the same scope (declared in ${prevPath} and ${item.path}).`,
+          ),
         )
       } else {
         dataFieldMap.set(item.name, item.path)
@@ -822,7 +1011,10 @@ function validateScopeFieldCollisions(where: string, fields: Record<string, Fiel
     if (layoutFieldMap.has(name)) {
       const layoutPath = layoutFieldMap.get(name)!
       issues.push(
-        `${where}: field name "${name}" (${path}) collides with layout container "${layoutPath}".`,
+        issue(
+          at(where, name),
+          `field name "${name}" (${path}) collides with layout container "${layoutPath}".`,
+        ),
       )
     }
   }
@@ -847,13 +1039,13 @@ function validateFieldEntry(
   field: Field,
   fields: Record<string, Field>,
   ctx: FieldsValidationContext,
-): string[] {
+): ConfigIssue[] {
   const isRoot = ctx.depth === 1 && ctx.layoutDepth === 0
   const issues = [
     ...validateFieldName(where, name, isRoot && ctx.isUpload, isRoot && ctx.hasVersions),
   ]
   if ((ctx.depth > 1 || ctx.layoutDepth > 0) && name === 'id') {
-    issues.push(`${where}: field name "id" is reserved.`)
+    issues.push(issue(at(where, name), `field name "id" is reserved.`))
   }
   issues.push(
     ...validateFieldLocalization(where, name, field, ctx.hasLocalization, ctx.containerLocalized),
@@ -883,8 +1075,8 @@ function validateFields(
   containerLocalized = false,
   layoutDepth = 0,
   scopeFields?: Record<string, Field>,
-): string[] {
-  const issues: string[] = []
+): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (layoutDepth === 0) {
     issues.push(...validateScopeFieldCollisions(where, fields))
   }
@@ -905,39 +1097,57 @@ function validateFields(
   return issues
 }
 
-function validateGroupField(where: string, name: string, depth: number): string[] {
+function validateGroupField(where: string, name: string, depth: number): ConfigIssue[] {
   if (depth > 3) {
-    return [`${where}: group field "${name}" exceeds maximum nesting depth of 3.`]
+    return [issue(at(where, name), `group field "${name}" exceeds maximum nesting depth of 3.`)]
   }
   return []
 }
 
-function validateMinRows(where: string, name: string, minRows?: number): string[] {
+function validateMinRows(where: string, name: string, minRows?: number): ConfigIssue[] {
   if (minRows !== undefined && (!Number.isInteger(minRows) || minRows < 0)) {
-    return [`${where}: array field "${name}" minRows must be a non-negative integer.`]
+    return [
+      issue(
+        `${at(where, name)}.minRows`,
+        `array field "${name}" minRows must be a non-negative integer.`,
+      ),
+    ]
   }
   return []
 }
 
-function validateMaxRows(where: string, name: string, maxRows?: number): string[] {
+function validateMaxRows(where: string, name: string, maxRows?: number): ConfigIssue[] {
   if (maxRows === undefined) return []
   if (!Number.isInteger(maxRows) || maxRows <= 0) {
-    return [`${where}: array field "${name}" maxRows must be a positive integer.`]
+    return [
+      issue(
+        `${at(where, name)}.maxRows`,
+        `array field "${name}" maxRows must be a positive integer.`,
+      ),
+    ]
   }
   if (maxRows > 500) {
-    return [`${where}: array field "${name}" maxRows (${maxRows}) exceeds maximum of 500.`]
+    return [
+      issue(
+        `${at(where, name)}.maxRows`,
+        `array field "${name}" maxRows (${maxRows}) exceeds maximum of 500.`,
+      ),
+    ]
   }
   return []
 }
 
-function validateArrayBounds(where: string, name: string, field: ArrayField): string[] {
+function validateArrayBounds(where: string, name: string, field: ArrayField): ConfigIssue[] {
   const issues = [
     ...validateMinRows(where, name, field.minRows),
     ...validateMaxRows(where, name, field.maxRows),
   ]
   if (field.minRows !== undefined && field.maxRows !== undefined && field.minRows > field.maxRows) {
     issues.push(
-      `${where}: array field "${name}" minRows (${field.minRows}) cannot be greater than maxRows (${field.maxRows}).`,
+      issue(
+        `${at(where, name)}.minRows`,
+        `array field "${name}" minRows (${field.minRows}) cannot be greater than maxRows (${field.maxRows}).`,
+      ),
     )
   }
   return issues
@@ -948,42 +1158,52 @@ function validateArrayField(
   name: string,
   field: ArrayField,
   depth: number,
-): string[] {
+): ConfigIssue[] {
   const issues = validateArrayBounds(where, name, field)
   if (depth > 3) {
-    issues.push(`${where}: array field "${name}" exceeds maximum nesting depth of 3.`)
+    issues.push(issue(at(where, name), `array field "${name}" exceeds maximum nesting depth of 3.`))
   }
   if (field.admin?.rowLabel && !field.fields[field.admin.rowLabel]) {
     issues.push(
-      `${where}: array field "${name}" admin.rowLabel refers to unknown field "${field.admin.rowLabel}".`,
+      issue(
+        `${at(where, name)}.admin.rowLabel`,
+        `array field "${name}" admin.rowLabel refers to unknown field "${field.admin.rowLabel}".`,
+      ),
     )
   }
   return issues
 }
 
-function validateBlocksBounds(where: string, name: string, field: BlocksField): string[] {
+function validateBlocksBounds(where: string, name: string, field: BlocksField): ConfigIssue[] {
   const issues = [
     ...validateMinRows(where, name, field.minRows),
     ...validateMaxRows(where, name, field.maxRows),
   ]
   if (field.minRows !== undefined && field.maxRows !== undefined && field.minRows > field.maxRows) {
     issues.push(
-      `${where}: blocks field "${name}" minRows (${field.minRows}) cannot be greater than maxRows (${field.maxRows}).`,
+      issue(
+        `${at(where, name)}.minRows`,
+        `blocks field "${name}" minRows (${field.minRows}) cannot be greater than maxRows (${field.maxRows}).`,
+      ),
     )
   }
   return issues
 }
 
-function validateBlockSlugs(where: string, name: string, blocks: readonly Block[]): string[] {
-  const issues: string[] = []
+function validateBlockSlugs(where: string, name: string, blocks: readonly Block[]): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   const seen = new Set<string>()
   for (const block of blocks) {
     if (!block.slug || typeof block.slug !== 'string') {
-      issues.push(`${where}: blocks field "${name}" contains a block with an invalid slug.`)
+      issues.push(
+        issue(at(where, name), `blocks field "${name}" contains a block with an invalid slug.`),
+      )
       continue
     }
     if (seen.has(block.slug)) {
-      issues.push(`${where}: blocks field "${name}" has duplicate block slug "${block.slug}".`)
+      issues.push(
+        issue(at(where, name), `blocks field "${name}" has duplicate block slug "${block.slug}".`),
+      )
     }
     seen.add(block.slug)
   }
@@ -995,13 +1215,15 @@ function validateBlocksField(
   name: string,
   field: BlocksField,
   depth: number,
-): string[] {
+): ConfigIssue[] {
   const issues = validateBlocksBounds(where, name, field)
   if (depth > 3) {
-    issues.push(`${where}: blocks field "${name}" exceeds maximum nesting depth of 3.`)
+    issues.push(
+      issue(at(where, name), `blocks field "${name}" exceeds maximum nesting depth of 3.`),
+    )
   }
   if (!field.blocks || field.blocks.length === 0) {
-    issues.push(`${where}: blocks field "${name}" must define at least one block.`)
+    issues.push(issue(at(where, name), `blocks field "${name}" must define at least one block.`))
   } else {
     issues.push(...validateBlockSlugs(where, name, field.blocks))
   }
@@ -1016,23 +1238,20 @@ function validateBlocksContent(
   dbAdapter?: DatabaseAdapter,
   hasLocalization = false,
   containerLocalized = false,
-): string[] {
-  const issues: string[] = []
+): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (!field.blocks) return issues
-  for (const block of field.blocks) {
+  for (const [index, block] of field.blocks.entries()) {
+    const blockFields = `${atItem(`${at(where, name)}.blocks`, block.slug, index)}.fields`
     if ('id' in block.fields) {
-      issues.push(
-        `${where} -> blocks "${name}" -> block "${block.slug}": field name "id" is reserved.`,
-      )
+      issues.push(issue(at(blockFields, 'id'), `field name "id" is reserved.`))
     }
     if ('blockType' in block.fields) {
-      issues.push(
-        `${where} -> blocks "${name}" -> block "${block.slug}": field name "blockType" is reserved.`,
-      )
+      issues.push(issue(at(blockFields, 'blockType'), `field name "blockType" is reserved.`))
     }
     issues.push(
       ...validateFields(
-        `${where} -> blocks "${name}" -> block "${block.slug}"`,
+        blockFields,
         block.fields,
         false,
         depth + 1,
@@ -1054,18 +1273,24 @@ function validateFieldAccessKeys(
   name: string,
   access: Record<string, unknown>,
   isJoin = false,
-): string[] {
-  const issues: string[] = []
+): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   for (const key of Object.keys(access)) {
     if (isJoin && key !== 'read') {
       issues.push(
-        `${where}: join field "${name}" access does not support "${key}". Only "read" is supported.`,
+        issue(
+          `${at(where, name)}.access`,
+          `join field "${name}" access does not support "${key}". Only "read" is supported.`,
+        ),
       )
       continue
     }
     if (!FIELD_ACCESS_OPS.includes(key as FieldAccessOp)) {
       issues.push(
-        `${where}: field "${name}" access does not support "${key}". Only "read", "create", and "update" are supported.`,
+        issue(
+          `${at(where, name)}.access`,
+          `field "${name}" access does not support "${key}". Only "read", "create", and "update" are supported.`,
+        ),
       )
     }
   }
@@ -1076,27 +1301,32 @@ function validateFieldAccessOps(
   where: string,
   name: string,
   access: Record<string, unknown>,
-): string[] {
-  const issues: string[] = []
+): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   for (const op of FIELD_ACCESS_OPS) {
     const fn = access[op]
     if (fn !== undefined && typeof fn !== 'function') {
-      issues.push(`${where}: field "${name}" access.${op} must be a function.`)
+      issues.push(
+        issue(`${at(where, name)}.access`, `field "${name}" access.${op} must be a function.`),
+      )
     }
   }
   return issues
 }
 
-function validateFieldAccess(where: string, name: string, field: Field): string[] {
+function validateFieldAccess(where: string, name: string, field: Field): ConfigIssue[] {
   const access = (field as unknown as { access?: unknown }).access
   if (access === undefined) return []
   if (field.type === 'tabs' || field.type === 'row' || field.type === 'collapsible') {
     return [
-      `${where}: layout field "${name}" (${field.type}) cannot declare access control. Set access on its child fields instead.`,
+      issue(
+        at(where, name),
+        `layout field "${name}" (${field.type}) cannot declare access control. Set access on its child fields instead.`,
+      ),
     ]
   }
   if (typeof access !== 'object' || access === null) {
-    return [`${where}: field "${name}" access must be an object.`]
+    return [issue(`${at(where, name)}.access`, `field "${name}" access must be an object.`)]
   }
   const obj = access as Record<string, unknown>
   return [
@@ -1113,12 +1343,12 @@ function validateContainerField(
   dbAdapter?: DatabaseAdapter,
   hasLocalization = false,
   containerLocalized = false,
-): string[] {
+): ConfigIssue[] {
   if (field.type === 'group') {
     return [
       ...validateGroupField(where, name, depth),
       ...validateFields(
-        `${where} -> group "${name}"`,
+        `${at(where, name)}.fields`,
         field.fields,
         false,
         depth + 1,
@@ -1133,7 +1363,7 @@ function validateContainerField(
     return [
       ...validateArrayField(where, name, field, depth),
       ...validateFields(
-        `${where} -> array "${name}"`,
+        `${at(where, name)}.fields`,
         field.fields,
         false,
         depth + 1,
@@ -1164,7 +1394,7 @@ function validateTextLikeField(
   field: Field,
   fields: Record<string, Field>,
   dbAdapter?: DatabaseAdapter,
-): string[] | null {
+): ConfigIssue[] | null {
   switch (field.type) {
     case 'text':
       return validateTextField(where, name, field, dbAdapter)
@@ -1179,7 +1409,7 @@ function validateTextLikeField(
   }
 }
 
-function validateScalarField(where: string, name: string, field: Field): string[] | null {
+function validateScalarField(where: string, name: string, field: Field): ConfigIssue[] | null {
   switch (field.type) {
     case 'number':
       return validateNumberField(where, name, field)
@@ -1199,30 +1429,43 @@ function validateLayoutDepth(
   name: string,
   type: string,
   layoutDepth: number,
-): string[] {
+): ConfigIssue[] {
   if (layoutDepth >= 3) {
-    return [`${where}: layout field "${name}" (${type}) exceeds maximum layout nesting depth of 3.`]
-  }
-  return []
-}
-
-function validateTabLabel(where: string, tabsName: string, label: string, index: number): string[] {
-  if (!label) {
     return [
-      `${where}: tab ${index} in tabs field "${tabsName}" must have a non-empty string "label".`,
+      issue(
+        at(where, name),
+        `layout field "${name}" (${type}) exceeds maximum layout nesting depth of 3.`,
+      ),
     ]
   }
   return []
 }
 
-function validateTabAdmin(where: string, tab: Tab, label: string): string[] {
+function validateTabLabel(
+  where: string,
+  tabsName: string,
+  label: string,
+  index: number,
+): ConfigIssue[] {
+  if (!label) {
+    return [
+      issue(
+        `${where}.label`,
+        `tab ${index} in tabs field "${tabsName}" must have a non-empty string "label".`,
+      ),
+    ]
+  }
+  return []
+}
+
+function validateTabAdmin(where: string, tab: Tab, label: string): ConfigIssue[] {
   if (
     tab.admin?.condition !== undefined &&
     (typeof tab.admin.condition !== 'object' ||
       tab.admin.condition === null ||
       Array.isArray(tab.admin.condition))
   ) {
-    return [`${where} -> tab "${label}": admin.condition must be an object.`]
+    return [issue(`${where}.admin.condition`, `tab "${label}" admin.condition must be an object.`)]
   }
   return []
 }
@@ -1233,24 +1476,25 @@ function validateSingleTab(
   rawTab: unknown,
   index: number,
   ctx: FieldsValidationContext,
-): string[] {
+): ConfigIssue[] {
+  const tabsPath = `${at(where, tabsName)}.tabs`
   if (!rawTab || typeof rawTab !== 'object') {
-    return [`${where} -> tabs "${tabsName}": each tab must be an object.`]
+    return [issue(at(tabsPath, index), `each tab in tabs field "${tabsName}" must be an object.`)]
   }
   const tab = rawTab as Tab
   const label = typeof tab.label === 'string' && tab.label.trim() ? tab.label : ''
-  const tabName = label || 'unnamed'
-  const issues = validateTabLabel(where, tabsName, label, index)
+  const tabPath = atItem(tabsPath, label, index)
+  const issues = validateTabLabel(tabPath, tabsName, label, index)
   if (!tab.fields || typeof tab.fields !== 'object') {
     issues.push(
-      `${where} -> tabs "${tabsName}" -> tab "${tabName}": tab must have a fields object.`,
+      issue(`${tabPath}.fields`, `tab "${label || 'unnamed'}" must have a fields object.`),
     )
     return issues
   }
-  issues.push(...validateTabAdmin(where, tab, label))
+  issues.push(...validateTabAdmin(tabPath, tab, label))
   issues.push(
     ...validateFields(
-      `${where} -> tab "${tabName}"`,
+      `${tabPath}.fields`,
       tab.fields,
       false,
       ctx.depth,
@@ -1275,11 +1519,11 @@ function validateTabsField(
   containerLocalized = false,
   layoutDepth = 0,
   scopeFields?: Record<string, Field>,
-): string[] {
+): ConfigIssue[] {
   if (!Array.isArray(field.tabs) || field.tabs.length === 0) {
-    return [`${where}: tabs field "${name}" must define at least one tab.`]
+    return [issue(at(where, name), `tabs field "${name}" must define at least one tab.`)]
   }
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   const ctx: FieldsValidationContext = {
     isUpload: false,
     depth,
@@ -1306,12 +1550,12 @@ function validateRowField(
   containerLocalized = false,
   layoutDepth = 0,
   scopeFields?: Record<string, Field>,
-): string[] {
+): ConfigIssue[] {
   if (!field.fields || typeof field.fields !== 'object') {
-    return [`${where}: row field "${name}" must have a fields object.`]
+    return [issue(at(where, name), `row field "${name}" must have a fields object.`)]
   }
   return validateFields(
-    `${where} -> row "${name}"`,
+    `${at(where, name)}.fields`,
     field.fields,
     false,
     depth,
@@ -1334,21 +1578,28 @@ function validateCollapsibleField(
   containerLocalized = false,
   layoutDepth = 0,
   scopeFields?: Record<string, Field>,
-): string[] {
-  const issues: string[] = []
+): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (typeof field.label !== 'string' || !field.label.trim()) {
-    issues.push(`${where}: collapsible field "${name}" must have a non-empty string label.`)
+    issues.push(
+      issue(at(where, name), `collapsible field "${name}" must have a non-empty string label.`),
+    )
   }
   if (!field.fields || typeof field.fields !== 'object') {
-    issues.push(`${where}: collapsible field "${name}" must have a fields object.`)
+    issues.push(issue(at(where, name), `collapsible field "${name}" must have a fields object.`))
     return issues
   }
   if (field.initiallyCollapsed !== undefined && typeof field.initiallyCollapsed !== 'boolean') {
-    issues.push(`${where}: collapsible field "${name}" initiallyCollapsed must be a boolean.`)
+    issues.push(
+      issue(
+        `${at(where, name)}.initiallyCollapsed`,
+        `collapsible field "${name}" initiallyCollapsed must be a boolean.`,
+      ),
+    )
   }
   issues.push(
     ...validateFields(
-      `${where} -> collapsible "${name}"`,
+      `${at(where, name)}.fields`,
       field.fields,
       false,
       depth,
@@ -1373,7 +1624,7 @@ function validateLayoutField(
   containerLocalized = false,
   layoutDepth = 0,
   scopeFields?: Record<string, Field>,
-): string[] {
+): ConfigIssue[] {
   const depthIssues = validateLayoutDepth(where, name, field.type, layoutDepth)
   if (depthIssues.length > 0) return depthIssues
 
@@ -1427,7 +1678,7 @@ function validateNonScalarFieldType(
   hasLocalization = false,
   containerLocalized = false,
   layoutDepth = 0,
-): string[] {
+): ConfigIssue[] {
   if (isLayoutField(field)) {
     return validateLayoutField(
       where,
@@ -1468,7 +1719,7 @@ function validateFieldType(
   hasLocalization = false,
   containerLocalized = false,
   layoutDepth = 0,
-): string[] {
+): ConfigIssue[] {
   const textLike = validateTextLikeField(where, name, field, fields, dbAdapter)
   if (textLike) return textLike
 
@@ -1496,53 +1747,82 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val)
 }
 
-function validateJoinFieldOptions(where: string, name: string, field: JoinField): string[] {
-  const issues: string[] = []
+function validateJoinFieldOptions(where: string, name: string, field: JoinField): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (
     field.limit !== undefined &&
     (!Number.isInteger(field.limit) || field.limit <= 0 || field.limit > 100)
   ) {
-    issues.push(`${where}: join field "${name}" limit must be a positive integer up to 100.`)
+    issues.push(
+      issue(
+        `${at(where, name)}.limit`,
+        `join field "${name}" limit must be a positive integer up to 100.`,
+      ),
+    )
   }
   if (field.sort !== undefined && !isNonEmptyString(field.sort)) {
-    issues.push(`${where}: join field "${name}" sort must be a non-empty string.`)
+    issues.push(
+      issue(`${at(where, name)}.sort`, `join field "${name}" sort must be a non-empty string.`),
+    )
   }
   if (field.where !== undefined && !isPlainRecord(field.where)) {
-    issues.push(`${where}: join field "${name}" where must be an object.`)
+    issues.push(issue(`${at(where, name)}.where`, `join field "${name}" where must be an object.`))
   }
   return issues
 }
 
-function validateJoinField(where: string, name: string, field: JoinField, depth: number): string[] {
-  const issues: string[] = []
+function validateJoinField(
+  where: string,
+  name: string,
+  field: JoinField,
+  depth: number,
+): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (depth > 1) {
     issues.push(
-      `${where}: join field "${name}" cannot be nested inside group, array, or blocks fields.`,
+      issue(
+        at(where, name),
+        `join field "${name}" cannot be nested inside group, array, or blocks fields.`,
+      ),
     )
   }
   if ((field as unknown as { required?: boolean }).required) {
-    issues.push(`${where}: join field "${name}" cannot be required because it is read-only.`)
+    issues.push(
+      issue(at(where, name), `join field "${name}" cannot be required because it is read-only.`),
+    )
   }
   if (!isNonEmptyString(field.collection)) {
-    issues.push(`${where}: join field "${name}" must specify a non-empty "collection" slug.`)
+    issues.push(
+      issue(at(where, name), `join field "${name}" must specify a non-empty "collection" slug.`),
+    )
   }
   if (!isNonEmptyString(field.on)) {
-    issues.push(`${where}: join field "${name}" must specify a non-empty "on" field name.`)
+    issues.push(
+      issue(at(where, name), `join field "${name}" must specify a non-empty "on" field name.`),
+    )
   }
   return [...issues, ...validateJoinFieldOptions(where, name, field)]
 }
 
 const CONTAINER_FIELD_TYPES = new Set(['group', 'array', 'blocks', 'tabs', 'row', 'collapsible'])
 
-function validateFieldComponent(where: string, name: string, field: Field): string[] {
+function validateFieldComponent(where: string, name: string, field: Field): ConfigIssue[] {
   const component: unknown = field.admin?.component
   if (component === undefined) return []
   if (typeof component !== 'string' || component.trim() === '') {
-    return [`${where}: field "${name}" admin.component must be a non-empty string.`]
+    return [
+      issue(
+        `${at(where, name)}.admin.component`,
+        `field "${name}" admin.component must be a non-empty string.`,
+      ),
+    ]
   }
   if (CONTAINER_FIELD_TYPES.has(field.type)) {
     return [
-      `${where}: ${field.type} field "${name}" cannot set admin.component. It renders its nested fields; set the component on one of them instead.`,
+      issue(
+        at(where, name),
+        `${field.type} field "${name}" cannot set admin.component. It renders its nested fields; set the component on one of them instead.`,
+      ),
     ]
   }
   return []
@@ -1558,7 +1838,7 @@ function validateField(
   hasLocalization = false,
   containerLocalized = false,
   layoutDepth = 0,
-): string[] {
+): ConfigIssue[] {
   return [
     ...validateFieldAccess(where, name, field),
     ...validateFieldComponent(where, name, field),
@@ -1581,18 +1861,26 @@ function validateSlugField(
   name: string,
   field: SlugField,
   fields: Record<string, Field>,
-): string[] {
+): ConfigIssue[] {
   if (field.from === undefined) return []
   if (field.from === name) {
-    return [`${where}: slug field "${name}" cannot refer to itself in \`from\`.`]
+    return [issue(at(where, name), `slug field "${name}" cannot refer to itself in \`from\`.`)]
   }
   const sourceField = fields[field.from]
   if (!sourceField) {
-    return [`${where}: slug field "${name}" \`from\` refers to unknown field "${field.from}".`]
+    return [
+      issue(
+        at(where, name),
+        `slug field "${name}" \`from\` refers to unknown field "${field.from}".`,
+      ),
+    ]
   }
   if (!TEXT_LIKE_FIELD_TYPES.has(sourceField.type)) {
     return [
-      `${where}: slug field "${name}" \`from\` must refer to a text-like field, but "${field.from}" is of type "${sourceField.type}".`,
+      issue(
+        at(where, name),
+        `slug field "${name}" \`from\` must refer to a text-like field, but "${field.from}" is of type "${sourceField.type}".`,
+      ),
     ]
   }
   return []
@@ -1603,15 +1891,23 @@ function validateTextMaxLength(
   name: string,
   maxLength: number | undefined,
   dbAdapter?: DatabaseAdapter,
-): string[] {
+): ConfigIssue[] {
   if (maxLength === undefined) return []
   if (!Number.isInteger(maxLength) || maxLength <= 0) {
-    return [`${where}: text field "${name}" maxLength must be a positive integer.`]
+    return [
+      issue(
+        `${at(where, name)}.maxLength`,
+        `text field "${name}" maxLength must be a positive integer.`,
+      ),
+    ]
   }
   if (dbAdapter?.maxStringLength !== undefined && maxLength > dbAdapter.maxStringLength) {
     const dbLabel = dbAdapter.name === 'mysql' ? 'MySQL' : dbAdapter.name
     return [
-      `${where}: text field "${name}" maxLength (${maxLength}) exceeds ${dbLabel} VARCHAR limit of ${dbAdapter.maxStringLength}. Use a textarea field for longer text.`,
+      issue(
+        `${at(where, name)}.maxLength`,
+        `text field "${name}" maxLength (${maxLength}) exceeds ${dbLabel} VARCHAR limit of ${dbAdapter.maxStringLength}. Use a textarea field for longer text.`,
+      ),
     ]
   }
   return []
@@ -1622,14 +1918,22 @@ function validateTextMinLength(
   name: string,
   minLength: number | undefined,
   maxLength: number | undefined,
-): string[] {
+): ConfigIssue[] {
   if (minLength === undefined) return []
   if (!Number.isInteger(minLength) || minLength < 0) {
-    return [`${where}: text field "${name}" minLength must be a non-negative integer.`]
+    return [
+      issue(
+        `${at(where, name)}.minLength`,
+        `text field "${name}" minLength must be a non-negative integer.`,
+      ),
+    ]
   }
   if (maxLength !== undefined && minLength > maxLength) {
     return [
-      `${where}: text field "${name}" minLength (${minLength}) cannot be greater than maxLength (${maxLength}).`,
+      issue(
+        `${at(where, name)}.minLength`,
+        `text field "${name}" minLength (${minLength}) cannot be greater than maxLength (${maxLength}).`,
+      ),
     ]
   }
   return []
@@ -1640,9 +1944,14 @@ function validateScalarMinRows(
   name: string,
   fieldType: string,
   minRows?: number,
-): string[] {
+): ConfigIssue[] {
   if (minRows !== undefined && (!Number.isInteger(minRows) || minRows < 0)) {
-    return [`${where}: ${fieldType} field "${name}" minRows must be a non-negative integer.`]
+    return [
+      issue(
+        `${at(where, name)}.minRows`,
+        `${fieldType} field "${name}" minRows must be a non-negative integer.`,
+      ),
+    ]
   }
   return []
 }
@@ -1652,13 +1961,23 @@ function validateScalarMaxRows(
   name: string,
   fieldType: string,
   maxRows?: number,
-): string[] {
+): ConfigIssue[] {
   if (maxRows === undefined) return []
   if (!Number.isInteger(maxRows) || maxRows <= 0) {
-    return [`${where}: ${fieldType} field "${name}" maxRows must be a positive integer.`]
+    return [
+      issue(
+        `${at(where, name)}.maxRows`,
+        `${fieldType} field "${name}" maxRows must be a positive integer.`,
+      ),
+    ]
   }
   if (maxRows > 500) {
-    return [`${where}: ${fieldType} field "${name}" maxRows (${maxRows}) exceeds maximum of 500.`]
+    return [
+      issue(
+        `${at(where, name)}.maxRows`,
+        `${fieldType} field "${name}" maxRows (${maxRows}) exceeds maximum of 500.`,
+      ),
+    ]
   }
   return []
 }
@@ -1669,14 +1988,17 @@ function validateScalarRows(
   fieldType: string,
   minRows?: number,
   maxRows?: number,
-): string[] {
+): ConfigIssue[] {
   const issues = [
     ...validateScalarMinRows(where, name, fieldType, minRows),
     ...validateScalarMaxRows(where, name, fieldType, maxRows),
   ]
   if (minRows !== undefined && maxRows !== undefined && minRows > maxRows) {
     issues.push(
-      `${where}: ${fieldType} field "${name}" minRows (${minRows}) cannot be greater than maxRows (${maxRows}).`,
+      issue(
+        `${at(where, name)}.minRows`,
+        `${fieldType} field "${name}" minRows (${minRows}) cannot be greater than maxRows (${maxRows}).`,
+      ),
     )
   }
   return issues
@@ -1689,11 +2011,14 @@ function validateHasManyRowOptions(
   hasMany?: boolean,
   minRows?: number,
   maxRows?: number,
-): string[] {
+): ConfigIssue[] {
   if (!hasMany) {
     if (minRows !== undefined || maxRows !== undefined) {
       return [
-        `${where}: ${fieldType} field "${name}" cannot set minRows or maxRows unless hasMany is true.`,
+        issue(
+          at(where, name),
+          `${fieldType} field "${name}" cannot set minRows or maxRows unless hasMany is true.`,
+        ),
       ]
     }
     return []
@@ -1701,24 +2026,42 @@ function validateHasManyRowOptions(
   return validateScalarRows(where, name, fieldType, minRows, maxRows)
 }
 
-function validateTextDefaultValue(where: string, name: string, field: TextField): string[] {
+function validateTextDefaultValue(where: string, name: string, field: TextField): ConfigIssue[] {
   if (field.defaultValue === undefined) return []
   if (field.hasMany) {
     if (!Array.isArray(field.defaultValue)) {
-      return [`${where}: text field "${name}" defaultValue must be an array when hasMany is true.`]
+      return [
+        issue(
+          `${at(where, name)}.defaultValue`,
+          `text field "${name}" defaultValue must be an array when hasMany is true.`,
+        ),
+      ]
     }
     if (field.defaultValue.some((v) => typeof v !== 'string')) {
-      return [`${where}: text field "${name}" defaultValue must only contain strings.`]
+      return [
+        issue(
+          `${at(where, name)}.defaultValue`,
+          `text field "${name}" defaultValue must only contain strings.`,
+        ),
+      ]
     }
     return []
   }
   if (Array.isArray(field.defaultValue)) {
     return [
-      `${where}: text field "${name}" defaultValue cannot be an array when hasMany is not true.`,
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `text field "${name}" defaultValue cannot be an array when hasMany is not true.`,
+      ),
     ]
   }
   if (typeof field.defaultValue !== 'string') {
-    return [`${where}: text field "${name}" defaultValue must be a string.`]
+    return [
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `text field "${name}" defaultValue must be a string.`,
+      ),
+    ]
   }
   return []
 }
@@ -1727,16 +2070,29 @@ function validateNumberArrayDefaultValue(
   where: string,
   name: string,
   field: NumberField,
-): string[] {
+): ConfigIssue[] {
   if (!Array.isArray(field.defaultValue)) {
-    return [`${where}: number field "${name}" defaultValue must be an array when hasMany is true.`]
+    return [
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `number field "${name}" defaultValue must be an array when hasMany is true.`,
+      ),
+    ]
   }
   if (field.defaultValue.some((v) => typeof v !== 'number' || Number.isNaN(v))) {
-    return [`${where}: number field "${name}" defaultValue must only contain numbers.`]
+    return [
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `number field "${name}" defaultValue must only contain numbers.`,
+      ),
+    ]
   }
   if (field.integer && field.defaultValue.some((v) => !Number.isInteger(v))) {
     return [
-      `${where}: number field "${name}" defaultValue items must be integers when integer is true.`,
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `number field "${name}" defaultValue items must be integers when integer is true.`,
+      ),
     ]
   }
   return []
@@ -1746,47 +2102,69 @@ function validateNumberScalarDefaultValue(
   where: string,
   name: string,
   field: NumberField,
-): string[] {
+): ConfigIssue[] {
   if (Array.isArray(field.defaultValue)) {
     return [
-      `${where}: number field "${name}" defaultValue cannot be an array when hasMany is not true.`,
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `number field "${name}" defaultValue cannot be an array when hasMany is not true.`,
+      ),
     ]
   }
   if (typeof field.defaultValue !== 'number' || Number.isNaN(field.defaultValue)) {
-    return [`${where}: number field "${name}" defaultValue must be a number.`]
+    return [
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `number field "${name}" defaultValue must be a number.`,
+      ),
+    ]
   }
   if (field.integer && !Number.isInteger(field.defaultValue)) {
     return [
-      `${where}: number field "${name}" defaultValue must be an integer when integer is true.`,
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `number field "${name}" defaultValue must be an integer when integer is true.`,
+      ),
     ]
   }
   return []
 }
 
-function validateNumberDefaultValue(where: string, name: string, field: NumberField): string[] {
+function validateNumberDefaultValue(
+  where: string,
+  name: string,
+  field: NumberField,
+): ConfigIssue[] {
   if (field.defaultValue === undefined) return []
   return field.hasMany
     ? validateNumberArrayDefaultValue(where, name, field)
     : validateNumberScalarDefaultValue(where, name, field)
 }
 
-function validateNumberBounds(where: string, name: string, field: NumberField): string[] {
-  const issues: string[] = []
+function validateNumberBounds(where: string, name: string, field: NumberField): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (field.min !== undefined && (typeof field.min !== 'number' || Number.isNaN(field.min))) {
-    issues.push(`${where}: number field "${name}" min must be a valid number.`)
+    issues.push(
+      issue(`${at(where, name)}.min`, `number field "${name}" min must be a valid number.`),
+    )
   }
   if (field.max !== undefined && (typeof field.max !== 'number' || Number.isNaN(field.max))) {
-    issues.push(`${where}: number field "${name}" max must be a valid number.`)
+    issues.push(
+      issue(`${at(where, name)}.max`, `number field "${name}" max must be a valid number.`),
+    )
   }
   if (field.min !== undefined && field.max !== undefined && field.min > field.max) {
     issues.push(
-      `${where}: number field "${name}" min (${field.min}) cannot be greater than max (${field.max}).`,
+      issue(
+        `${at(where, name)}.min`,
+        `number field "${name}" min (${field.min}) cannot be greater than max (${field.max}).`,
+      ),
     )
   }
   return issues
 }
 
-function validateNumberField(where: string, name: string, field: NumberField): string[] {
+function validateNumberField(where: string, name: string, field: NumberField): ConfigIssue[] {
   return [
     ...validateNumberBounds(where, name, field),
     ...validateHasManyRowOptions(
@@ -1806,7 +2184,7 @@ function validateTextField(
   name: string,
   field: TextField,
   dbAdapter?: DatabaseAdapter,
-): string[] {
+): ConfigIssue[] {
   return [
     ...(field.hasMany ? [] : validateTextMaxLength(where, name, field.maxLength, dbAdapter)),
     ...validateTextMinLength(where, name, field.minLength, field.maxLength),
@@ -1815,65 +2193,99 @@ function validateTextField(
   ]
 }
 
-function validateTextareaField(where: string, name: string, field: TextareaField): string[] {
-  const issues: string[] = []
+function validateTextareaField(where: string, name: string, field: TextareaField): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (field.maxLength !== undefined) {
     if (!Number.isInteger(field.maxLength) || field.maxLength <= 0) {
-      issues.push(`${where}: textarea field "${name}" maxLength must be a positive integer.`)
+      issues.push(
+        issue(
+          `${at(where, name)}.maxLength`,
+          `textarea field "${name}" maxLength must be a positive integer.`,
+        ),
+      )
     }
   }
   if (field.minLength !== undefined) {
     if (!Number.isInteger(field.minLength) || field.minLength < 0) {
-      issues.push(`${where}: textarea field "${name}" minLength must be a non-negative integer.`)
+      issues.push(
+        issue(
+          `${at(where, name)}.minLength`,
+          `textarea field "${name}" minLength must be a non-negative integer.`,
+        ),
+      )
     } else if (field.maxLength !== undefined && field.minLength > field.maxLength) {
       issues.push(
-        `${where}: textarea field "${name}" minLength (${field.minLength}) cannot be greater than maxLength (${field.maxLength}).`,
+        issue(
+          `${at(where, name)}.minLength`,
+          `textarea field "${name}" minLength (${field.minLength}) cannot be greater than maxLength (${field.maxLength}).`,
+        ),
       )
     }
   }
   return issues
 }
 
-function validateCodeField(where: string, name: string, field: CodeField): string[] {
-  const issues: string[] = []
+function validateCodeField(where: string, name: string, field: CodeField): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (field.maxLength !== undefined) {
     if (!Number.isInteger(field.maxLength) || field.maxLength <= 0 || field.maxLength > 65535) {
       issues.push(
-        `${where}: code field "${name}" maxLength must be a positive integer up to 65535.`,
+        issue(
+          `${at(where, name)}.maxLength`,
+          `code field "${name}" maxLength must be a positive integer up to 65535.`,
+        ),
       )
     }
   }
   if (field.minLength !== undefined) {
     if (!Number.isInteger(field.minLength) || field.minLength < 0) {
-      issues.push(`${where}: code field "${name}" minLength must be a non-negative integer.`)
+      issues.push(
+        issue(
+          `${at(where, name)}.minLength`,
+          `code field "${name}" minLength must be a non-negative integer.`,
+        ),
+      )
     } else if (field.maxLength !== undefined && field.minLength > field.maxLength) {
       issues.push(
-        `${where}: code field "${name}" minLength (${field.minLength}) cannot be greater than maxLength (${field.maxLength}).`,
+        issue(
+          `${at(where, name)}.minLength`,
+          `code field "${name}" minLength (${field.minLength}) cannot be greater than maxLength (${field.maxLength}).`,
+        ),
       )
     }
   }
   return issues
 }
 
-function validateJsonField(where: string, name: string, field: JsonField): string[] {
-  const issues: string[] = []
+function validateJsonField(where: string, name: string, field: JsonField): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (field.maxBytes !== undefined) {
     if (!Number.isInteger(field.maxBytes) || field.maxBytes <= 0 || field.maxBytes > 1048576) {
       issues.push(
-        `${where}: json field "${name}" maxBytes must be a positive integer up to 1048576 (1 MB).`,
+        issue(
+          `${at(where, name)}.maxBytes`,
+          `json field "${name}" maxBytes must be a positive integer up to 1048576 (1 MB).`,
+        ),
       )
     }
   }
   return issues
 }
 
-function validateRadioField(where: string, name: string, field: RadioField): string[] {
-  const issues: string[] = []
+function validateRadioField(where: string, name: string, field: RadioField): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   if (!Array.isArray(field.options) || field.options.length === 0) {
-    issues.push(`${where}: radio field "${name}" must have a non-empty options array.`)
+    issues.push(
+      issue(at(where, name), `radio field "${name}" must have a non-empty options array.`),
+    )
   }
   if (field.layout !== undefined && field.layout !== 'horizontal' && field.layout !== 'vertical') {
-    issues.push(`${where}: radio field "${name}" layout must be either "horizontal" or "vertical".`)
+    issues.push(
+      issue(
+        `${at(where, name)}.layout`,
+        `radio field "${name}" layout must be either "horizontal" or "vertical".`,
+      ),
+    )
   }
   return issues
 }
@@ -1882,41 +2294,53 @@ function validatePointCoordinates(
   where: string,
   name: string,
   defaultValue: [unknown, unknown],
-): string[] {
-  const issues: string[] = []
+): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
   const [lng, lat] = defaultValue
   if (typeof lng !== 'number' || Number.isNaN(lng) || lng < -180 || lng > 180) {
     issues.push(
-      `${where}: point field "${name}" defaultValue longitude must be a number between -180 and 180.`,
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `point field "${name}" defaultValue longitude must be a number between -180 and 180.`,
+      ),
     )
   }
   if (typeof lat !== 'number' || Number.isNaN(lat) || lat < -90 || lat > 90) {
     issues.push(
-      `${where}: point field "${name}" defaultValue latitude must be a number between -90 and 90.`,
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `point field "${name}" defaultValue latitude must be a number between -90 and 90.`,
+      ),
     )
   }
   return issues
 }
 
-function validatePointField(where: string, name: string, field: PointField): string[] {
+function validatePointField(where: string, name: string, field: PointField): ConfigIssue[] {
   if (field.defaultValue === undefined) return []
   if (!Array.isArray(field.defaultValue) || field.defaultValue.length !== 2) {
     return [
-      `${where}: point field "${name}" defaultValue must be a 2-element tuple [longitude, latitude].`,
+      issue(
+        `${at(where, name)}.defaultValue`,
+        `point field "${name}" defaultValue must be a 2-element tuple [longitude, latitude].`,
+      ),
     ]
   }
   return validatePointCoordinates(where, name, field.defaultValue)
 }
 
-function validateSlug(slug: string, kind = 'Collection'): string[] {
+function validateSlug(slug: string, kind: 'Collection' | 'Global'): ConfigIssue[] {
   if (!SLUG.test(slug)) {
     return [
-      `${kind} slug "${slug}" must be kebab-case: lowercase letters, digits and hyphens, starting with a letter.`,
+      issue(
+        slugPath(kind, slug),
+        `${kind} slug "${slug}" must be kebab-case: lowercase letters, digits and hyphens, starting with a letter.`,
+      ),
     ]
   }
   const identifier = slugToIdentifier(slug)
   if (RESERVED_SLUGS.has(slug) || RESERVED_IDENTIFIERS.has(identifier)) {
-    return [`${kind} slug "${slug}" is reserved.`]
+    return [issue(slugPath(kind, slug), `${kind} slug "${slug}" is reserved.`)]
   }
   return []
 }
@@ -1926,42 +2350,50 @@ function validateFieldName(
   name: string,
   isUpload = false,
   hasVersions = false,
-): string[] {
+): ConfigIssue[] {
   if (!FIELD_NAME.test(name)) {
     return [
-      `${where}: field name "${name}" must start with a letter or underscore and contain only letters, digits and underscores.`,
+      issue(
+        at(where, name),
+        `field name "${name}" must start with a letter or underscore and contain only letters, digits and underscores.`,
+      ),
     ]
   }
   if (name.includes('__')) {
     return [
-      `${where}: field name "${name}" cannot contain "__" (reserved as the group-column separator).`,
+      issue(
+        at(where, name),
+        `field name "${name}" cannot contain "__" (reserved as the group-column separator).`,
+      ),
     ]
   }
   if (SYSTEM_FIELD_NAMES.has(name)) {
-    return [`${where}: field name "${name}" is reserved for a system field.`]
+    return [issue(at(where, name), `field name "${name}" is reserved for a system field.`)]
   }
   if (isUpload && UPLOAD_SYSTEM_FIELD_NAMES.has(name)) {
-    return [`${where}: field name "${name}" is reserved for an upload collection field.`]
+    return [
+      issue(at(where, name), `field name "${name}" is reserved for an upload collection field.`),
+    ]
   }
   if (hasVersions && name === 'versions') {
-    return [`${where}: field name "versions" is reserved when versions are enabled.`]
+    return [issue(at(where, name), `field name "versions" is reserved when versions are enabled.`)]
   }
   return []
 }
 
-function validatePreview(where: string, preview: unknown): string[] {
+function validatePreview(where: string, preview: unknown): ConfigIssue[] {
   if (preview === undefined) return []
   if (typeof preview !== 'object' || preview === null || Array.isArray(preview)) {
-    return [`${where}: admin.preview must be an object.`]
+    return [issue(`${where}.admin.preview`, `admin.preview must be an object.`)]
   }
   const obj = preview as Record<string, unknown>
   if (typeof obj.url !== 'string' || obj.url.trim() === '') {
-    return [`${where}: admin.preview.url must be a non-empty string.`]
+    return [issue(`${where}.admin.preview.url`, `admin.preview.url must be a non-empty string.`)]
   }
   return []
 }
 
-function validateAdmin(where: string, collection: CollectionConfig): string[] {
+function validateAdmin(where: string, collection: CollectionConfig): ConfigIssue[] {
   const known = new Set<string>([
     ...SYSTEM_FIELDS,
     ...(collection.upload ? UPLOAD_SYSTEM_FIELDS : []),
@@ -1969,7 +2401,9 @@ function validateAdmin(where: string, collection: CollectionConfig): string[] {
   ])
   const { useAsTitle, defaultColumns = [] } = collection.admin ?? {}
   const check = (option: string) => (name: string) =>
-    known.has(name) ? [] : [`${where}: admin.${option} refers to unknown field "${name}".`]
+    known.has(name)
+      ? []
+      : [issue(`${where}.admin.${option}`, `admin.${option} refers to unknown field "${name}".`)]
 
   return [
     ...(useAsTitle === undefined ? [] : check('useAsTitle')(useAsTitle)),
@@ -1979,27 +2413,27 @@ function validateAdmin(where: string, collection: CollectionConfig): string[] {
   ]
 }
 
-function validateAccess(where: string, collection: CollectionConfig): string[] {
+function validateAccess(where: string, collection: CollectionConfig): ConfigIssue[] {
   if (!collection.access) return []
   const ops = ['read', 'create', 'update', 'delete'] as const
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   for (const op of ops) {
     const fn = collection.access[op]
     if (fn !== undefined && typeof fn !== 'function') {
-      issues.push(`${where}: access.${op} must be a function.`)
+      issues.push(issue(`${where}.access.${op}`, `access.${op} must be a function.`))
     }
   }
   return issues
 }
 
-function validateGlobalAccess(where: string, global: GlobalConfig): string[] {
+function validateGlobalAccess(where: string, global: GlobalConfig): ConfigIssue[] {
   if (!global.access) return []
   const ops = ['read', 'update'] as const
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   for (const op of ops) {
     const fn = global.access[op]
     if (fn !== undefined && typeof fn !== 'function') {
-      issues.push(`${where}: access.${op} must be a function.`)
+      issues.push(issue(`${where}.access.${op}`, `access.${op} must be a function.`))
     }
   }
   return issues
@@ -2023,38 +2457,60 @@ function isValidHttpUrl(str: string): boolean {
   }
 }
 
-function validateWebhookEvents(where: string, idx: number, events: unknown): string[] {
+function validateWebhookEvents(where: string, idx: number, events: unknown): ConfigIssue[] {
   if (!Array.isArray(events) || events.length === 0) {
-    return [`${where}: webhooks[${idx}].events must be a non-empty array.`]
+    return [
+      issue(
+        under(where, `webhooks[${idx}].events`),
+        `webhooks[${idx}].events must be a non-empty array.`,
+      ),
+    ]
   }
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   for (const evt of events) {
     if (typeof evt !== 'string' || !VALID_WEBHOOK_EVENTS.has(evt)) {
-      issues.push(`${where}: webhooks[${idx}].events contains invalid event "${String(evt)}".`)
+      issues.push(
+        issue(
+          under(where, `webhooks[${idx}].events`),
+          `webhooks[${idx}].events contains invalid event "${String(evt)}".`,
+        ),
+      )
     }
   }
   return issues
 }
 
-function validateWebhookCommon(where: string, idx: number, item: unknown): string[] {
+function validateWebhookCommon(where: string, idx: number, item: unknown): ConfigIssue[] {
   if (typeof item !== 'object' || item === null || Array.isArray(item)) {
-    return [`${where}: webhooks[${idx}] must be an object.`]
+    return [issue(under(where, `webhooks[${idx}]`), `webhooks[${idx}] must be an object.`)]
   }
   const obj = item as Record<string, unknown>
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
 
   if (typeof obj.url !== 'string' || !isValidHttpUrl(obj.url)) {
-    issues.push(`${where}: webhooks[${idx}].url must be a valid http or https URL.`)
+    issues.push(
+      issue(
+        under(where, `webhooks[${idx}].url`),
+        `webhooks[${idx}].url must be a valid http or https URL.`,
+      ),
+    )
   }
 
   issues.push(...validateWebhookEvents(where, idx, obj.events))
 
   if (obj.secret !== undefined && typeof obj.secret !== 'string') {
-    issues.push(`${where}: webhooks[${idx}].secret must be a string.`)
+    issues.push(
+      issue(under(where, `webhooks[${idx}].secret`), `webhooks[${idx}].secret must be a string.`),
+    )
   }
 
   if (obj.includeDoc !== undefined && typeof obj.includeDoc !== 'boolean') {
-    issues.push(`${where}: webhooks[${idx}].includeDoc must be a boolean.`)
+    issues.push(
+      issue(
+        under(where, `webhooks[${idx}].includeDoc`),
+        `webhooks[${idx}].includeDoc must be a boolean.`,
+      ),
+    )
   }
 
   return issues
@@ -2064,18 +2520,24 @@ function validateRootWebhookCollections(
   idx: number,
   collections: unknown,
   collectionMap: Map<string, CollectionConfig>,
-): string[] {
+): ConfigIssue[] {
   if (collections === undefined || collections === '*') return []
   if (!Array.isArray(collections) || collections.length === 0) {
     return [
-      `Config: webhooks[${idx}].collections must be '*' or a non-empty array of collection slugs.`,
+      issue(
+        `webhooks[${idx}].collections`,
+        `webhooks[${idx}].collections must be '*' or a non-empty array of collection slugs.`,
+      ),
     ]
   }
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   for (const slug of collections) {
     if (typeof slug !== 'string' || !collectionMap.has(slug)) {
       issues.push(
-        `Config: webhooks[${idx}].collections refers to unknown collection "${String(slug)}".`,
+        issue(
+          `webhooks[${idx}].collections`,
+          `webhooks[${idx}].collections refers to unknown collection "${String(slug)}".`,
+        ),
       )
     }
   }
@@ -2086,16 +2548,26 @@ function validateRootWebhookGlobals(
   idx: number,
   globalsOption: unknown,
   globals?: readonly GlobalConfig[],
-): string[] {
+): ConfigIssue[] {
   if (globalsOption === undefined || globalsOption === '*') return []
   const globalMap = new Set((globals ?? []).map((g) => g.slug))
   if (!Array.isArray(globalsOption) || globalsOption.length === 0) {
-    return [`Config: webhooks[${idx}].globals must be '*' or a non-empty array of global slugs.`]
+    return [
+      issue(
+        `webhooks[${idx}].globals`,
+        `webhooks[${idx}].globals must be '*' or a non-empty array of global slugs.`,
+      ),
+    ]
   }
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   for (const slug of globalsOption) {
     if (typeof slug !== 'string' || !globalMap.has(slug)) {
-      issues.push(`Config: webhooks[${idx}].globals refers to unknown global "${String(slug)}".`)
+      issues.push(
+        issue(
+          `webhooks[${idx}].globals`,
+          `webhooks[${idx}].globals refers to unknown global "${String(slug)}".`,
+        ),
+      )
     }
   }
   return issues
@@ -2105,16 +2577,16 @@ function validateRootWebhooks(
   webhooks: unknown,
   collectionMap: Map<string, CollectionConfig>,
   globals?: readonly GlobalConfig[],
-): string[] {
+): ConfigIssue[] {
   if (webhooks === undefined) return []
   if (!Array.isArray(webhooks)) {
-    return ['Config: webhooks must be an array.']
+    return [issue('webhooks', 'webhooks must be an array.')]
   }
   const list = webhooks as readonly unknown[]
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   for (let i = 0; i < list.length; i++) {
     const item = list[i]
-    issues.push(...validateWebhookCommon('Config', i, item))
+    issues.push(...validateWebhookCommon('', i, item))
     if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
       const obj = item as Record<string, unknown>
       issues.push(...validateRootWebhookCollections(i, obj.collections, collectionMap))
@@ -2124,23 +2596,27 @@ function validateRootWebhooks(
   return issues
 }
 
-function validateScopedWebhooks(where: string, webhooks: unknown): string[] {
+function validateScopedWebhooks(where: string, webhooks: unknown): ConfigIssue[] {
   if (webhooks === undefined) return []
   if (!Array.isArray(webhooks)) {
-    return [`${where}: webhooks must be an array.`]
+    return [issue(under(where, `webhooks`), `webhooks must be an array.`)]
   }
   const list = webhooks as readonly unknown[]
-  const issues: string[] = []
+  const issues: ConfigIssue[] = []
   for (let i = 0; i < list.length; i++) {
     const item = list[i]
     issues.push(...validateWebhookCommon(where, i, item))
     if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
       const obj = item as Record<string, unknown>
       if (obj.collections !== undefined) {
-        issues.push(`${where}: webhooks[${i}] cannot specify "collections".`)
+        issues.push(
+          issue(under(where, `webhooks[${i}]`), `webhooks[${i}] cannot specify "collections".`),
+        )
       }
       if (obj.globals !== undefined) {
-        issues.push(`${where}: webhooks[${i}] cannot specify "globals".`)
+        issues.push(
+          issue(under(where, `webhooks[${i}]`), `webhooks[${i}] cannot specify "globals".`),
+        )
       }
     }
   }
