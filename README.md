@@ -1217,7 +1217,7 @@ Set `openapi: false` to remove the route. To write the document to a file, for a
 
 ```bash
 pnpm lontar generate:openapi                  # writes openapi.json
-pnpm lontar generate:openapi --out api.json
+pnpm lontar generate:openapi --output api.json
 pnpm lontar generate:openapi --check          # for CI: fails when the file is out of date
 ```
 

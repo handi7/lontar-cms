@@ -127,7 +127,7 @@ contain an underscore, so the IDs are unique. Generators turn them into method n
 
 ### 8. Exporting it
 
-`lontar generate:openapi [--out openapi.json] [--check]` writes the document. `--check` writes nothing and exits with `1`
+`lontar generate:openapi [--output openapi.json] [--check]` writes the document. `--check` writes nothing and exits with `1`
 when the file is missing or out of date, for CI. Keys are in a stable order, so the file has useful diffs.
 
 ## Alternatives considered
