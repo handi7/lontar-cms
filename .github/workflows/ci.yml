@@ -115,6 +115,9 @@ jobs:
             git status --porcelain examples/next-blog/migrations
             exit 1
           fi
+      - name: Verify the example OpenAPI document is up to date
+        if: needs.changes.outputs.code == 'true'
+        run: pnpm --filter next-blog generate:openapi --check
       # Installs the packed tarballs outside the workspace, the way users get them.
       - name: Pack and smoke-test the packages
         if: needs.changes.outputs.code == 'true'

@@ -1,6 +1,7 @@
 import { claimName, resolveTypeNames, type TypeNames } from '../config/type-names'
 import type { Config } from '../config/types'
 import { authPaths, authSchemas, SECURITY_SCHEMES } from './auth'
+import { addEndpointPaths, ENDPOINTS_TAG } from './custom-endpoints'
 import {
   collectionPaths,
   errorResponses,
@@ -129,6 +130,12 @@ function documentServers({ basePath = '/api', baseURL }: OpenApiDocumentOptions)
   return baseURL ? [{ url: `${baseURL.replace(/\/$/, '')}${basePath}` }, relative] : [relative]
 }
 
+function documentTags({ collections, globals = [], endpoints = [] }: Config) {
+  const names = [...collections, ...globals].map(({ slug }) => slug)
+  if (endpoints.some(({ openapi }) => openapi !== false)) names.push(ENDPOINTS_TAG)
+  return [...new Set([...names, 'auth'])].map((name) => ({ name }))
+}
+
 /**
  * Describes the REST API of a config as an OpenAPI 3.1 document (ADR 0034). A pure function of the
  * config: it reads no database and calls no access function.
@@ -152,18 +159,19 @@ export function toOpenApiDocument(
     const own = { ...names.get(global.slug)!, version: shared.version }
     Object.assign(paths, globalPaths(config, global, own))
   }
+  // After the built-in paths, and with the names of every other schema already taken.
+  const endpointSchemas: Record<string, JsonSchema> = {}
+  addEndpointPaths(paths, config, { schemas: endpointSchemas, used: typeNames.used })
   Object.assign(paths, authPaths(shared))
 
   return {
     openapi: '3.1.0',
     info: documentInfo(config),
     servers: documentServers(options),
-    tags: [...config.collections, ...globals]
-      .map(({ slug }) => ({ name: slug }))
-      .concat({ name: 'auth' }),
+    tags: documentTags(config),
     paths,
     components: {
-      schemas: { ...schemas, ...sharedSchemas(config, shared) },
+      schemas: { ...schemas, ...endpointSchemas, ...sharedSchemas(config, shared) },
       responses: errorResponses(shared.error),
       parameters: sharedParameters(config, shared.where),
       securitySchemes: SECURITY_SCHEMES,

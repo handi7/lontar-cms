@@ -1,4 +1,5 @@
 import type { Context } from 'hono'
+import type { z } from 'zod'
 import type { Where } from '../query/types'
 import type { ApiKeyItem } from '../auth/api-key'
 import type { AuthUser, LontarVariables } from '../auth/types'
@@ -17,7 +18,7 @@ import type {
   BeforeValidateHook,
   CollectionHooks,
 } from '../hooks/types'
-import type { OpenApiInfo } from '../openapi/types'
+import type { JsonSchema, OpenApiInfo } from '../openapi/types'
 import type { StorageAdapter } from '../storage/adapter'
 import type { UploadConfig } from '../storage/image'
 
@@ -101,6 +102,22 @@ export type EndpointHandler = (
   ctx: EndpointContext,
 ) => Response | Promise<Response>
 
+/** A Zod 4 schema, or a JSON Schema object. */
+export type EndpointSchema = z.core.$ZodType | JsonSchema
+
+/** Describes an endpoint in the OpenAPI document. Requests are not validated with it (ADR 0034). */
+export interface EndpointOpenApi {
+  /** One line. Defaults to the name of the endpoint. */
+  summary?: string
+  description?: string
+  /** An object with a property for each query parameter. */
+  query?: EndpointSchema
+  /** The JSON body. */
+  body?: EndpointSchema
+  /** The JSON answer when the request succeeds. */
+  response?: EndpointSchema
+}
+
 /** A server route beyond CRUD, with Lontar's session, access control and rate limiting. */
 export interface Endpoint {
   /** Unique within where it is declared. Actions refer to an endpoint by name. */
@@ -114,6 +131,8 @@ export interface Endpoint {
   apiKey?: boolean
   /** Keyed by client IP and endpoint. No default limit. */
   rateLimit?: EndpointRateLimit
+  /** Describes the endpoint in the OpenAPI document. `false` leaves it out. */
+  openapi?: EndpointOpenApi | false
   handler: EndpointHandler
 }
 

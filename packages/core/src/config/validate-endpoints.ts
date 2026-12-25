@@ -1,5 +1,6 @@
 import { at, atItem, issue, under, type ConfigIssue } from './issues'
 import type { CollectionConfig, Config, Endpoint } from './types'
+import { validateEndpointOpenApi } from './validate-endpoint-openapi'
 
 /** First segments of root routes that built-in routes own (ADR 0029). */
 export const RESERVED_ROOT_SEGMENTS: ReadonlySet<string> = new Set(['auth', 'globals', '_lontar'])
@@ -195,6 +196,7 @@ function validateEndpointList(
       continue
     }
     issues.push(...validateEndpointFields(where, endpoint))
+    issues.push(...validateEndpointOpenApi(where, endpoint))
     issues.push(...validateScopePath(scope, where, endpoint, collectionSlugs))
     if (names.has(endpoint.name))
       issues.push(issue(`${where}.name`, `endpoint name "${endpoint.name}" is used twice.`))

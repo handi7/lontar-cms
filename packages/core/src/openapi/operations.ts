@@ -62,7 +62,7 @@ export function errorResponses(errorName: string): Record<string, OpenApiRespons
   }
 }
 
-function errors(...statuses: ErrorStatus[]): Record<string, OpenApiReference> {
+export function errors(...statuses: ErrorStatus[]): Record<string, OpenApiReference> {
   return Object.fromEntries(
     statuses.map((status) => [
       String(status),
