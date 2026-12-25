@@ -18,14 +18,14 @@ An adapter has to answer three questions:
 3. Can its server code load `lontar.config.ts`, with Sharp, Better Auth and a database driver behind it?
 
 Prototypes were built with the packed `0.8.0` packages, on Node with MySQL: React Router 8.5 and Astro 7.5. TanStack Start
-was compared from its documentation.
+was compared from its documentation and not run.
 
-| Question         | React Router 8                                     | Astro 7                                         | TanStack Start 1                                     |
-| ---------------- | -------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------- |
-| API              | Resource route with `loader` and `action`          | Endpoint with `ALL`                             | Server route with an `ANY` handler                   |
-| Admin            | A route component                                  | `client:only="react"` island                    | A route with `ssr: false`                            |
-| Server code      | Works, dependencies stay external                  | Works, with `@astrojs/node`                     | Expected to work, not tried                          |
-| Found on the way | Rejects destructured `loader` and `action` exports | Blocks uploads until the public host is allowed | Releases often, and the server route API has changed |
+| Question         | React Router 8                                     | Astro 7                                         | TanStack Start 1                                       |
+| ---------------- | -------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------ |
+| API              | Resource route with `loader` and `action`          | Endpoint with `ALL`                             | Server route with a handler per method                 |
+| Admin            | A route component                                  | `client:only="react"` island                    | A route with `ssr: false`                              |
+| Server code      | Works, dependencies stay external                  | Works, with `@astrojs/node`                     | Expected to work, not tried                            |
+| Found on the way | Rejects destructured `loader` and `action` exports | Blocks uploads until the public host is allowed | Replaced its first API route format with server routes |
 
 ## Decision
 
