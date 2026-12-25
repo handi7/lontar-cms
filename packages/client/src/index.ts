@@ -20,5 +20,13 @@ export type {
   RequestOptions,
   UntypedConfig,
   Where,
+  AuthClient,
+  Credentials,
+  CustomRequestOptions,
+  FindVersionsOptions,
+  PublishOptions,
+  SaveOptions,
+  User,
+  Version,
   WriteOptions,
 } from './types'

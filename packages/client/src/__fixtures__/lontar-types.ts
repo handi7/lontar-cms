@@ -57,8 +57,83 @@ export interface AuthorAllLocales {
   readonly posts?: { docs: Post[]; totalDocs: number }
 }
 
+export interface Media {
+  id: number
+  createdAt: string
+  updatedAt: string
+  filename: string
+  url: string
+  mimeType: string
+  filesize: number
+  width?: number | null
+  height?: number | null
+  sizes?: Record<
+    string,
+    {
+      filename: string
+      url: string
+      width: number
+      height: number
+      mimeType: string
+      filesize: number
+    }
+  > | null
+  alt: string
+  year?: number | null
+  featured?: boolean | null
+  taken?: string | null
+  tags?: string[] | null
+  place?: [number, number] | null
+  extra?: Record<string, unknown> | unknown[] | string | number | boolean | null | null
+  credit?: {
+    name?: string | null
+  } | null
+  links?: Array<{
+    id: string
+    url: string
+  }> | null
+}
+
+export interface MediaAllLocales {
+  id: number
+  createdAt: string
+  updatedAt: string
+  filename: string
+  url: string
+  mimeType: string
+  filesize: number
+  width?: number | null
+  height?: number | null
+  sizes?: Record<
+    string,
+    {
+      filename: string
+      url: string
+      width: number
+      height: number
+      mimeType: string
+      filesize: number
+    }
+  > | null
+  alt: string
+  year?: number | null
+  featured?: boolean | null
+  taken?: string | null
+  tags?: string[] | null
+  place?: [number, number] | null
+  extra?: Record<string, unknown> | unknown[] | string | number | boolean | null | null
+  credit?: {
+    name?: string | null
+  } | null
+  links?: Array<{
+    id: string
+    url: string
+  }> | null
+}
+
 export interface SiteSettings {
   id: number
+  _status: 'draft' | 'published'
   createdAt: string
   updatedAt: string
   siteName?: string | null
@@ -66,6 +141,7 @@ export interface SiteSettings {
 
 export interface SiteSettingsAllLocales {
   id: number
+  _status: 'draft' | 'published'
   createdAt: string
   updatedAt: string
   siteName?: Record<Locale, string> | null
@@ -77,6 +153,7 @@ export interface Config {
   collections: {
     'blog-posts': Post
     authors: Author
+    media: Media
   }
   globals: {
     'site-settings': SiteSettings
@@ -87,6 +164,7 @@ export interface Config {
   collectionsAll: {
     'blog-posts': PostAllLocales
     authors: AuthorAllLocales
+    media: MediaAllLocales
   }
   globalsAll: {
     'site-settings': SiteSettingsAllLocales

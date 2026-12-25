@@ -7,7 +7,7 @@ export type Query = Record<string, QueryValue>
 export interface SendOptions extends RequestOptions {
   method?: string
   query?: Query
-  /** Sent as JSON. */
+  /** Sent as JSON, unless it is `FormData`. */
   body?: unknown
 }
 
@@ -22,11 +22,16 @@ function toQueryString(query: Query = {}): string {
   return text && `?${text}`
 }
 
+const isForm = (body: unknown): body is FormData => body instanceof FormData
+
 async function resolveHeaders(client: ClientOptions, options: SendOptions): Promise<Headers> {
   const shared = typeof client.headers === 'function' ? await client.headers() : client.headers
   const headers = new Headers(shared)
   if (client.apiKey) headers.set('x-api-key', client.apiKey)
-  if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+  // The browser adds the content type of a form itself, with its boundary.
+  if (options.body !== undefined && !isForm(options.body)) {
+    headers.set('Content-Type', 'application/json')
+  }
   // Last, so that one call can replace anything.
   new Headers(options.headers).forEach((value, name) => headers.set(name, value))
   return headers
@@ -61,7 +66,9 @@ export function createSend(client: ClientOptions): Send {
       method: options.method ?? 'GET',
       headers: await resolveHeaders(client, options),
       ...(options.signal ? { signal: options.signal } : {}),
-      ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      ...(options.body === undefined
+        ? {}
+        : { body: isForm(options.body) ? options.body : JSON.stringify(options.body) }),
     }
     // Looked up for each call: frameworks replace the global `fetch`.
     const response = await (client.fetch ? client.fetch(url, init) : fetch(url, init))

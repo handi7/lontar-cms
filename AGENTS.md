@@ -299,7 +299,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #558 `core: generate the OpenAPI document for collections, globals and auth` (done)
   - [x] #559 `core, cli: custom endpoints in the OpenAPI document and lontar generate:openapi` (done)
   - [x] #560 `client: @lontar/client with typed reads and writes` (done)
-  - [ ] #561 `client: publishing, versions, uploads, auth and custom endpoints`
+  - [x] #561 `client: publishing, versions, uploads, auth and custom endpoints` (done)
   - [ ] #562 `react-router: framework adapter`
   - [ ] #563 `astro: framework adapter`
   - [ ] #564 `create-lontar-app: scaffold a Next.js project`
@@ -307,6 +307,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [ ] #566 `docs: set up the docs site`
   - [ ] #567 `docs: move the README guides into the docs site`
   - [ ] #568 `docs: API reference, ADR index and versions per release`
+  - [x] Fixes found on the way: #577 (done)
 
 Planned after M14, not yet broken into issues: **M15** content operations (scheduled publish, trash, audit log, import/export, edit conflicts), **M16** auth and security (OAuth, 2FA, session management, security audit), **M17** media 2.0 (crop and focal point, image formats, presigned uploads, folders), **M18** runtimes and SQLite, **M19** v1.0 hardening. Each starts with a plan and its own tracking issue.
 

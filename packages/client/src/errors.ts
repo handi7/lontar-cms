@@ -60,7 +60,9 @@ export function toApiError(response: Response, body: unknown): LontarApiError {
   return new LontarApiError((message as string | undefined) ?? `Request failed with ${status}`, {
     status,
     issues: Array.isArray(details.issues) ? details.issues.map(toIssue) : [],
-    retryAfter: parseRetryAfter(response.headers.get('Retry-After')),
+    retryAfter: parseRetryAfter(
+      response.headers.get('Retry-After') ?? response.headers.get('X-Retry-After'),
+    ),
     body,
   })
 }
