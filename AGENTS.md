@@ -42,6 +42,7 @@ packages/
   storage-s3/    S3-compatible storage adapter
   admin/         Vite + React SPA, ships prebuilt JS + scoped CSS
   next/          Next.js adapter (route handlers)
+  client/        Typed REST client for browsers, separate frontends and scripts; no dependencies
   cli/           lontar migrate, migrate:create, generate:types, doctor
 examples/
   next-blog/     Example app used for manual and e2e testing
@@ -297,7 +298,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #557 `cli: implement lontar doctor` (done)
   - [x] #558 `core: generate the OpenAPI document for collections, globals and auth` (done)
   - [x] #559 `core, cli: custom endpoints in the OpenAPI document and lontar generate:openapi` (done)
-  - [ ] #560 `client: @lontar/client with typed reads and writes`
+  - [x] #560 `client: @lontar/client with typed reads and writes` (done)
   - [ ] #561 `client: publishing, versions, uploads, auth and custom endpoints`
   - [ ] #562 `react-router: framework adapter`
   - [ ] #563 `astro: framework adapter`

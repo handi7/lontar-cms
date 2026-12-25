@@ -122,6 +122,17 @@ describe('checkTypes', () => {
     expect(checkTypes(dir, subject).status).toBe('problem')
   })
 
+  it('knows a file that was generated with --client', () => {
+    const types = generateTypes(subject, { client: true })
+    write('lontar-types.ts', types)
+    expect(checkTypes(dir, subject).status).toBe('ok')
+    write('lontar-types.ts', types.replace('collections', 'other'))
+    expect(checkTypes(dir, subject)).toMatchObject({
+      status: 'problem',
+      fix: 'Run `lontar generate:types --client`',
+    })
+  })
+
   it('names the path in the command that fixes it', () => {
     expect(checkTypes(dir, subject, 'src/types.ts')).toMatchObject({
       status: 'warning',

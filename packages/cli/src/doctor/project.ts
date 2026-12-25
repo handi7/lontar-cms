@@ -123,13 +123,16 @@ export function checkTypes(
   typesPath = 'lontar-types.ts',
 ): CheckResult {
   const file = path.resolve(cwd, typesPath)
-  const command =
-    typesPath === 'lontar-types.ts'
-      ? '`lontar generate:types`'
-      : `\`lontar generate:types --output ${typesPath}\``
-  if (!fs.existsSync(file)) return warning(`There is no ${typesPath}`, `Run ${command}`)
-  const current = fs.readFileSync(file, 'utf-8')
-  if (withoutFormatting(current) === withoutFormatting(generateTypes(config))) {
+  const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : undefined
+  // Generated with `--client`, which leaves this part out.
+  const client = current !== undefined && !current.includes('declare module')
+  const flags = [
+    ...(client ? ['--client'] : []),
+    ...(typesPath === 'lontar-types.ts' ? [] : [`--output ${typesPath}`]),
+  ]
+  const command = `\`${['lontar generate:types', ...flags].join(' ')}\``
+  if (current === undefined) return warning(`There is no ${typesPath}`, `Run ${command}`)
+  if (withoutFormatting(current) === withoutFormatting(generateTypes(config, { client }))) {
     return ok(`${typesPath} is up to date`)
   }
   return problem(`${typesPath} is out of date`, { fix: `Run ${command}` })

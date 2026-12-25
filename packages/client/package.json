@@ -1,0 +1,51 @@
+{
+  "name": "@lontar/client",
+  "version": "0.8.0",
+  "description": "Typed REST client for Lontar CMS, for browsers, separate frontends and scripts. No dependencies.",
+  "keywords": [
+    "lontar",
+    "cms",
+    "headless-cms",
+    "typescript",
+    "rest",
+    "client",
+    "sdk"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/handi7/lontar-cms#readme",
+  "bugs": {
+    "url": "https://github.com/handi7/lontar-cms/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/handi7/lontar-cms.git",
+    "directory": "packages/client"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@lontar/cli": "workspace:*",
+    "@lontar/core": "workspace:*",
+    "@lontar/db-mysql": "workspace:*",
+    "@lontar/db-postgres": "workspace:*",
+    "@lontar/db-test-suite": "workspace:*",
+    "@types/node": "^26.6.6"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

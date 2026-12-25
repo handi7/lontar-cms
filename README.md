@@ -1303,7 +1303,7 @@ POST /api/globals/site-settings/publish
 
 ### Typed REST client
 
-> **Target API.** This section is the agreed spec from [ADR 0035](docs/adr/0035-rest-client.md). It lands with [#560](https://github.com/handi7/lontar-cms/issues/560) and [#561](https://github.com/handi7/lontar-cms/issues/561).
+> **Target API.** Publishing, versions, uploads, `client.auth` and `client.request` are the agreed spec from [ADR 0035](docs/adr/0035-rest-client.md). They land with [#561](https://github.com/handi7/lontar-cms/issues/561). The rest of this section works today.
 
 `@lontar/client` calls the REST API from browsers, other apps and scripts. It has no dependencies and takes its types from `lontar generate:types`:
 
