@@ -154,6 +154,54 @@ describe('FieldRenderer', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('blocks a submit while a json field holds text that does not parse (#548)', async () => {
+    const field: ClientJsonField = {
+      name: 'metadata',
+      type: 'json',
+      label: 'Metadata',
+      required: false,
+    }
+    const onValid = vi.fn()
+    const onInvalid = vi.fn()
+
+    function JsonForm() {
+      const methods = useForm<Record<string, unknown>>({
+        defaultValues: { metadata: 'plain text' },
+        resolver: zodResolver(clientFieldsToZod([field])),
+      })
+      return (
+        <form onSubmit={(e) => void methods.handleSubmit(onValid, onInvalid)(e)}>
+          <FieldRenderer field={field} control={methods.control} register={methods.register} />
+          <button type="submit">Save</button>
+          <button type="button" onClick={() => methods.reset({ metadata: { a: 1 } })}>
+            Reset
+          </button>
+        </form>
+      )
+    }
+    render(<JsonForm />)
+
+    // A stored string is shown as JSON, so it can be edited and saved again.
+    const textarea = screen.getByRole<HTMLTextAreaElement>('textbox')
+    expect(textarea.value).toBe('"plain text"')
+
+    fireEvent.change(textarea, { target: { value: '{not json' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onInvalid).toHaveBeenCalledTimes(1))
+    expect(onInvalid.mock.calls[0]?.[0]).toHaveProperty('metadata')
+    expect(onValid).not.toHaveBeenCalled()
+    expect(textarea.value).toBe('{not json')
+
+    fireEvent.change(textarea, { target: { value: '{"ok":  true}' } })
+    expect(textarea.value).toBe('{"ok":  true}')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onValid).toHaveBeenCalledTimes(1))
+    expect(onValid.mock.calls[0]?.[0]).toEqual({ metadata: { ok: true } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => expect(textarea.value).toBe('{\n  "a": 1\n}'))
+  })
+
   it('renders email input with type="email"', () => {
     const field: ClientEmailField = {
       name: 'email',

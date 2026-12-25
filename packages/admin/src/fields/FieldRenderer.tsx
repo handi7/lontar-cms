@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import type {
   ControlledFieldProps,
   FieldA11y,
@@ -69,6 +69,7 @@ import { CodeEditor } from '../components/CodeEditor'
 import { DateTimePicker } from './DateTimePicker'
 import { RichTextEditor } from './RichTextEditor'
 import { JoinFieldPanel } from './JoinFieldPanel'
+import { formatJsonValue, getJsonTextError, isSameJson, parseJsonText } from './json-value'
 import { RelationshipPicker } from './RelationshipPicker'
 import { UploadPicker } from './UploadPicker'
 import { CustomFieldInput } from './CustomFieldInput'
@@ -616,23 +617,6 @@ export interface JsonFieldInputProps extends ControlledFieldProps<ClientJsonFiel
   placeholder?: string
 }
 
-function formatJsonValue(val: unknown): string {
-  if (val === null || val === undefined) return ''
-  if (typeof val === 'string') {
-    try {
-      const parsed: unknown = JSON.parse(val)
-      return JSON.stringify(parsed, null, 2)
-    } catch {
-      return val
-    }
-  }
-  try {
-    return JSON.stringify(val, null, 2)
-  } catch {
-    return ''
-  }
-}
-
 interface JsonFieldEditorProps {
   field: ClientJsonField
   controlled: {
@@ -659,41 +643,18 @@ function JsonFieldEditor({
   placeholder,
 }: JsonFieldEditorProps) {
   const [textValue, setTextValue] = useState<string>(() => formatJsonValue(controlled.value))
-  const [parseError, setParseError] = useState<string | null>(null)
-  const isInternalChangeRef = useRef(false)
+  const parseError = getJsonTextError(textValue, field.maxBytes ?? 65536)
 
+  // Follows changes from outside, such as a form reset, and leaves the text alone while typing.
   useEffect(() => {
-    if (isInternalChangeRef.current) {
-      isInternalChangeRef.current = false
-      return
-    }
-    setTextValue(formatJsonValue(controlled.value))
-    setParseError(null)
+    setTextValue((text) =>
+      isSameJson(parseJsonText(text), controlled.value) ? text : formatJsonValue(controlled.value),
+    )
   }, [controlled.value])
 
   const handleChange = (newText: string) => {
-    isInternalChangeRef.current = true
     setTextValue(newText)
-    if (newText.trim() === '') {
-      setParseError(null)
-      controlled.onChange(null)
-      return
-    }
-    try {
-      const parsed: unknown = JSON.parse(newText)
-      const maxBytes = field.maxBytes ?? 65536
-      const bytes = new TextEncoder().encode(newText).length
-      if (bytes > maxBytes) {
-        setParseError(`JSON exceeds maximum size of ${maxBytes} bytes (${bytes} bytes)`)
-        controlled.onChange(newText)
-      } else {
-        setParseError(null)
-        controlled.onChange(parsed)
-      }
-    } catch (err) {
-      setParseError((err as Error).message || 'Invalid JSON')
-      controlled.onChange(newText)
-    }
+    controlled.onChange(parseJsonText(newText))
   }
 
   const isInvalid = Boolean(parseError || fieldState.error || a11y.invalid)
@@ -729,18 +690,6 @@ function JsonFieldInput({ field, control, a11y, disabled, placeholder }: JsonFie
     <Controller
       control={control}
       name={field.name}
-      rules={{
-        validate: (val: unknown) => {
-          if (typeof val === 'string' && val.trim() !== '') {
-            try {
-              void (JSON.parse(val) as unknown)
-            } catch {
-              return 'Invalid JSON'
-            }
-          }
-          return true
-        },
-      }}
       render={({ field: controlled, fieldState }) => (
         <JsonFieldEditor
           field={field}
