@@ -1191,6 +1191,61 @@ GET /api/globals/site-settings?locale=id
 POST /api/globals/site-settings/publish
 ```
 
+### OpenAPI document
+
+> **Target API.** This section is the agreed spec from [ADR 0034](docs/adr/0034-openapi-document.md). It lands with [#558](https://github.com/handi7/lontar-cms/issues/558) and [#559](https://github.com/handi7/lontar-cms/issues/559).
+
+Lontar describes your collections, globals, custom endpoints and sign-in routes as an OpenAPI 3.1 document, generated from the config:
+
+```http
+GET /api/_lontar/openapi.json
+```
+
+Any signed-in user or API key can read it. Change that, or the title and version, in the config:
+
+```ts
+export default defineConfig({
+  openapi: {
+    info: { title: 'Acme API', version: '2.1.0' },
+    access: () => true, // public
+  },
+  // ...
+})
+```
+
+Set `openapi: false` to remove the route. To write the document to a file, for a client generator or an API explorer:
+
+```bash
+pnpm lontar generate:openapi                  # writes openapi.json
+pnpm lontar generate:openapi --out api.json
+pnpm lontar generate:openapi --check          # for CI: fails when the file is out of date
+```
+
+- Request schemas come from the Zod schemas that validate the request, so limits and patterns match the server.
+- `Post`, `PostInput` and `PostUpdate` are the names in `components.schemas`, like the generated types.
+- Every caller gets the same document. A field that some users cannot read is optional in the responses.
+
+Custom endpoints are listed with their path. Describe the rest with `openapi`, using Zod 4 or JSON Schema:
+
+```ts
+{
+  name: 'approve',
+  method: 'post',
+  path: '/:id/approve',
+  openapi: {
+    summary: 'Approve a post',
+    body: z.object({ note: z.string().max(500) }),
+    response: z.object({ approved: z.boolean() }),
+  },
+  handler: async (c, { lontar, id }) => {
+    await lontar.update('posts', id, { approved: true })
+    return c.json({ approved: true })
+  },
+}
+```
+
+This only documents the endpoint. Lontar does not validate the request with it. Use `openapi: false` to leave an endpoint out.
+
 ### API keys for machine-to-machine access
 
 For external servers, cron jobs, and background workers that need to query or mutate content without browser cookies, generate an API key from the **Account** page in the admin panel.
