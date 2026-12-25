@@ -1,38 +1,16 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import type { Config } from '@lontar/core'
-
-export interface DrizzleSnapshotColumn {
-  name: string
-  type: string
-  primaryKey: boolean
-  notNull: boolean
-  autoincrement?: boolean
-  default?: unknown
-}
-
-export interface DrizzleSnapshotIndex {
-  name: string
-  columns: string[]
-  isUnique: boolean
-}
-
-export interface DrizzleSnapshotTable {
-  name: string
-  columns: Record<string, DrizzleSnapshotColumn>
-  indexes?: Record<string, DrizzleSnapshotIndex>
-  foreignKeys?: Record<string, unknown>
-  compositePrimaryKeys?: Record<string, unknown>
-  uniqueConstraints?: Record<string, unknown>
-}
-
-export interface DrizzleSnapshot {
-  version: string
-  dialect: string
-  id: string
-  prevId: string
-  tables: Record<string, DrizzleSnapshotTable>
-}
+import {
+  escapeRegex,
+  findSnapshotTable,
+  flattenFields,
+  getConfiguredLocales,
+  insertTableStatements,
+  joinStatements,
+  splitStatements,
+  type DrizzleSnapshot,
+  type DrizzleSnapshotTable,
+  type FlattenedFieldInfo,
+} from './migrate-shared'
 
 export interface ColumnTransition {
   table: string
@@ -54,123 +32,6 @@ export interface LocalizationTransitions {
   columnTransitions: ColumnTransition[]
   junctionTransitions: JunctionTransition[]
   removedLocales: Array<{ locale: string; table: string; column: string }>
-}
-
-export interface FlattenedFieldInfo {
-  name: string
-  field: {
-    type: string
-    localized?: boolean
-    required?: boolean
-    hasMany?: boolean
-    relationTo?: string | string[]
-  }
-}
-
-function escapeRegex(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-function toFlattenedField(
-  rawField: unknown,
-  colName: string,
-  parentLocalized: boolean,
-): FlattenedFieldInfo | null {
-  if (!rawField || typeof rawField !== 'object') return null
-  const field = rawField as {
-    type?: string
-    fields?: Record<string, unknown>
-    localized?: boolean
-    required?: boolean
-    hasMany?: boolean
-    relationTo?: string | string[]
-  }
-  if (field.type === 'group') return null
-  return {
-    name: colName,
-    field: {
-      type: field.type ?? 'text',
-      localized: parentLocalized || Boolean(field.localized),
-      required: Boolean(field.required),
-      hasMany: Boolean(field.hasMany),
-      relationTo: field.relationTo,
-    },
-  }
-}
-
-function flattenSingleField(
-  name: string,
-  rawField: unknown,
-  prefix: string,
-  parentLocalized: boolean,
-): FlattenedFieldInfo[] {
-  if (!rawField || typeof rawField !== 'object') return []
-  const colName = prefix ? `${prefix}__${name}` : name
-  const fieldObj = rawField as {
-    type?: string
-    fields?: Record<string, unknown>
-    localized?: boolean
-  }
-  if (fieldObj.type === 'group' && fieldObj.fields) {
-    const isLoc = parentLocalized || Boolean(fieldObj.localized)
-    return flattenFields(fieldObj.fields, colName, isLoc)
-  }
-  const flat = toFlattenedField(rawField, colName, parentLocalized)
-  return flat ? [flat] : []
-}
-
-export function flattenFields(
-  fields: Record<string, unknown>,
-  prefix = '',
-  parentLocalized = false,
-): FlattenedFieldInfo[] {
-  const result: FlattenedFieldInfo[] = []
-  for (const [name, rawField] of Object.entries(fields)) {
-    result.push(...flattenSingleField(name, rawField, prefix, parentLocalized))
-  }
-  return result
-}
-
-export function findSnapshotTable(
-  snapshot: DrizzleSnapshot,
-  tableName: string,
-): { key: string; table: DrizzleSnapshotTable } | undefined {
-  const table = snapshot.tables[tableName]
-  if (table) {
-    return { key: tableName, table }
-  }
-  const pgKey = `public.${tableName}`
-  const pgTable = snapshot.tables[pgKey]
-  if (pgTable) {
-    return { key: pgKey, table: pgTable }
-  }
-  const stripped = tableName.replace(/^public\./, '')
-  const strippedTable = snapshot.tables[stripped]
-  if (strippedTable) {
-    return { key: stripped, table: strippedTable }
-  }
-  return undefined
-}
-
-export function getLatestSnapshotPath(migrationsDir: string): string | null {
-  const journalPath = path.join(migrationsDir, 'meta', '_journal.json')
-  if (!fs.existsSync(journalPath)) return null
-
-  try {
-    const journal = JSON.parse(fs.readFileSync(journalPath, 'utf-8')) as {
-      entries?: Array<{ idx: number; tag: string }>
-    }
-    if (!journal.entries || journal.entries.length === 0) return null
-
-    const lastEntry = journal.entries[journal.entries.length - 1]
-    if (!lastEntry) return null
-
-    const paddedIdx = String(lastEntry.idx).padStart(4, '0')
-    const snapPath = path.join(migrationsDir, 'meta', `${paddedIdx}_snapshot.json`)
-    return fs.existsSync(snapPath) ? snapPath : null
-  } catch {
-    return null
-  }
 }
 
 function detectJunctionTransition(
@@ -213,7 +74,7 @@ const LOCALE_SUFFIX_REGEX = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,4})?$/
  * With localization configured, the code must be a configured one; when it was removed
  * entirely there is nothing to compare with, so any well-formed locale code is accepted.
  */
-function findLocaleVariantColumns(
+export function findLocaleVariantColumns(
   table: DrizzleSnapshotTable,
   colName: string,
   configuredLocales: readonly string[],
@@ -275,7 +136,7 @@ function detectFromLocalizedColumn(
   }
 }
 
-function detectColumnTransition(
+export function detectColumnTransition(
   entitySlug: string,
   colName: string,
   field: FlattenedFieldInfo['field'],
@@ -364,8 +225,7 @@ export function detectLocalizationTransitions(
   const removedLocales: Array<{ locale: string; table: string; column: string }> = []
 
   const defaultLocale = config.localization?.defaultLocale
-  const configuredLocales =
-    config.localization?.locales.map((l) => (typeof l === 'string' ? l : l.code)) ?? []
+  const configuredLocales = getConfiguredLocales(config)
 
   const entities: Array<{ slug: string; fields: Record<string, unknown> }> = [
     ...(config.collections ?? []),
@@ -420,58 +280,6 @@ export function patchSnapshotForTransitions(
       }
     }
   }
-}
-
-function insertTableStatements(
-  statements: string[],
-  tableName: string,
-  newStatements: string[],
-): string[] {
-  if (newStatements.length === 0) return statements
-
-  const dropPattern = new RegExp(
-    `ALTER\\s+TABLE\\s+[\`"]?(?:public\\.)?${escapeRegex(tableName)}[\`"]?\\s+DROP\\s+(?:INDEX|CONSTRAINT)`,
-    'i',
-  )
-  const addPattern = new RegExp(
-    `ALTER\\s+TABLE\\s+[\`"]?(?:public\\.)?${escapeRegex(tableName)}[\`"]?\\s+ADD`,
-    'i',
-  )
-  const anyTablePattern = new RegExp(
-    `ALTER\\s+TABLE\\s+[\`"]?(?:public\\.)?${escapeRegex(tableName)}[\`"]?`,
-    'i',
-  )
-
-  let lastDropIdx = -1
-  for (let i = 0; i < statements.length; i++) {
-    if (dropPattern.test(statements[i]!)) {
-      lastDropIdx = i
-    }
-  }
-
-  if (lastDropIdx !== -1) {
-    return [
-      ...statements.slice(0, lastDropIdx + 1),
-      ...newStatements,
-      ...statements.slice(lastDropIdx + 1),
-    ]
-  }
-
-  const firstAddIdx = statements.findIndex((s) => addPattern.test(s))
-  if (firstAddIdx !== -1) {
-    return [...statements.slice(0, firstAddIdx), ...newStatements, ...statements.slice(firstAddIdx)]
-  }
-
-  const firstTableIdx = statements.findIndex((s) => anyTablePattern.test(s))
-  if (firstTableIdx !== -1) {
-    return [
-      ...statements.slice(0, firstTableIdx),
-      ...newStatements,
-      ...statements.slice(firstTableIdx),
-    ]
-  }
-
-  return [...newStatements, ...statements]
 }
 
 function applyJunctionToLocalized(
@@ -570,10 +378,7 @@ export function applyLocalizationMigrationStatements(
   }
 
   const isPostgres = dialect === 'postgresql'
-  let statements = sql
-    .split('--> statement-breakpoint')
-    .map((s) => s.trim())
-    .filter(Boolean)
+  let statements = splitStatements(sql)
 
   statements = applyJunctionTransitions(statements, transitions.junctionTransitions, isPostgres)
 
@@ -589,8 +394,7 @@ export function applyLocalizationMigrationStatements(
     statements = insertTableStatements(statements, table, tableStmts)
   }
 
-  const updatedSql = statements.join('\n--> statement-breakpoint\n') + '\n'
-  return { sql: updatedSql, applied: true }
+  return { sql: joinStatements(statements), applied: true }
 }
 
 export function inspectRemovedLocales(transitions: LocalizationTransitions): string[] {

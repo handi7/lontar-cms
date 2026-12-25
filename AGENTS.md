@@ -282,7 +282,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #512 `admin: polymorphic relationship picker` (done)
   - [x] #513 `fields: implement the join field in core and both adapters` (done)
   - [x] #514 `admin: show join fields on the edit form` (done)
-  - [ ] #515 `cli: types and data-preserving migrations for the M13 fields`
+  - [x] #515 `cli: types and data-preserving migrations for the M13 fields` (done)
   - [ ] #516 `examples/next-blog: content model demo with e2e`
 
 Planned after M13, not yet broken into issues: **M14** DX and adoption (`create-lontar-app`, docs site, OpenAPI, typed client, more framework adapters), **M15** content operations (scheduled publish, trash, audit log, import/export, edit conflicts), **M16** auth and security (OAuth, 2FA, session management, security audit), **M17** media 2.0 (crop and focal point, image formats, presigned uploads, folders), **M18** runtimes and SQLite, **M19** v1.0 hardening. Each starts with a plan and its own tracking issue.

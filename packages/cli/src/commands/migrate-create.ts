@@ -6,24 +6,28 @@ import { loadConfig } from '../config'
 import { findDrizzleKitBin } from '../utils/drizzle-kit'
 import { resolveMigrationsDir } from '../utils/migrations-dir'
 import {
+  applyFieldMigrationStatements,
+  detectFieldTransitions,
+  hasFieldTransitions,
+  inspectFieldTransitions,
+  patchSnapshotForFieldTransitions,
+  UnsupportedMigrationError,
+  type FieldTransitions,
+} from './migrate-fields'
+import {
   applyLocalizationMigrationStatements,
   detectLocalizationTransitions,
-  getLatestSnapshotPath,
   inspectRemovedLocales,
   patchSnapshotForTransitions,
-  type DrizzleSnapshot,
   type LocalizationTransitions,
 } from './migrate-localization'
+import { escapeRegex, getLatestSnapshotPath, type DrizzleSnapshot } from './migrate-shared'
 
 export interface MigrateCreateOptions {
   cwd?: string
   name?: string
   envFile?: string
   migrationsDir?: string
-}
-
-function escapeRegex(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 function inspectAddStatus(sql: string, dialect?: string): string[] {
@@ -134,29 +138,47 @@ function getMigrationSqlFiles(migrationsDir: string): Map<string, number> {
   return map
 }
 
+interface MigrationTransitions {
+  localization: LocalizationTransitions
+  fields: FieldTransitions
+}
+
+/** Rewrites the generated SQL so existing content is moved instead of dropped. */
+function applyTransitions(
+  sql: string,
+  transitions: MigrationTransitions,
+  dialect?: string,
+): { sql: string; applied: boolean; warnings: string[] } {
+  const localized = applyLocalizationMigrationStatements(sql, transitions.localization, dialect)
+  const converted = applyFieldMigrationStatements(localized.sql, transitions.fields, dialect)
+  return {
+    sql: converted.sql,
+    applied: localized.applied || converted.applied,
+    warnings: [
+      ...inspectRemovedLocales(transitions.localization),
+      ...inspectFieldTransitions(transitions.fields, dialect),
+    ],
+  }
+}
+
 function processSingleMigrationFile(
   fullPath: string,
   prevMtime: number | undefined,
   dialect?: string,
   rolesConfig?: { adminRole?: string; defaultRole?: string },
-  transitions?: LocalizationTransitions | null,
+  transitions?: MigrationTransitions | null,
 ): void {
   const curMtime = fs.statSync(fullPath).mtimeMs
   if (prevMtime !== undefined && curMtime <= prevMtime) return
 
   let sql = fs.readFileSync(fullPath, 'utf-8')
   if (transitions) {
-    const { sql: locSql, applied: locApplied } = applyLocalizationMigrationStatements(
-      sql,
-      transitions,
-      dialect,
-    )
-    if (locApplied) {
-      fs.writeFileSync(fullPath, locSql, 'utf-8')
-      sql = locSql
+    const result = applyTransitions(sql, transitions, dialect)
+    if (result.applied) {
+      fs.writeFileSync(fullPath, result.sql, 'utf-8')
+      sql = result.sql
     }
-    const locWarnings = inspectRemovedLocales(transitions)
-    for (const warn of locWarnings) {
+    for (const warn of result.warnings) {
       console.warn(`[lontar:migrate] Warning: ${warn}`)
     }
   }
@@ -177,7 +199,7 @@ function processMigrationFiles(
   beforeFiles: Map<string, number>,
   dialect?: string,
   rolesConfig?: { adminRole?: string; defaultRole?: string },
-  transitions?: LocalizationTransitions | null,
+  transitions?: MigrationTransitions | null,
 ): void {
   if (!fs.existsSync(migrationsDir)) return
   for (const entry of fs.readdirSync(migrationsDir, { withFileTypes: true })) {
@@ -197,7 +219,7 @@ function processMigrationFiles(
 interface PreparedSnapshot {
   snapshotPath: string | null
   originalContent: string | null
-  transitions: LocalizationTransitions | null
+  transitions: MigrationTransitions | null
 }
 
 function prepareSnapshotForGenerate(migrationsDir: string, config: Config): PreparedSnapshot {
@@ -209,15 +231,20 @@ function prepareSnapshotForGenerate(migrationsDir: string, config: Config): Prep
   try {
     const originalContent = fs.readFileSync(snapshotPath, 'utf-8')
     const snapshot = JSON.parse(originalContent) as DrizzleSnapshot
-    const transitions = detectLocalizationTransitions(snapshot, config)
+    const localization = detectLocalizationTransitions(snapshot, config)
+    const fields = detectFieldTransitions(snapshot, config)
     const hasTransitions =
-      transitions.columnTransitions.length > 0 || transitions.junctionTransitions.length > 0
+      localization.columnTransitions.length > 0 ||
+      localization.junctionTransitions.length > 0 ||
+      hasFieldTransitions(fields)
     if (hasTransitions) {
-      patchSnapshotForTransitions(snapshot, transitions)
+      patchSnapshotForTransitions(snapshot, localization)
+      patchSnapshotForFieldTransitions(snapshot, fields)
       fs.writeFileSync(snapshotPath, JSON.stringify(snapshot, null, 2), 'utf-8')
     }
-    return { snapshotPath, originalContent, transitions }
-  } catch {
+    return { snapshotPath, originalContent, transitions: { localization, fields } }
+  } catch (error) {
+    if (error instanceof UnsupportedMigrationError) throw error
     return { snapshotPath: null, originalContent: null, transitions: null }
   }
 }
