@@ -1,0 +1,22 @@
+.site {
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+}
+
+.site header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 2rem;
+}
+
+.site img {
+  max-width: 100%;
+  height: auto;
+}
+
+.site .body {
+  white-space: pre-wrap;
+}

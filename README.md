@@ -1106,7 +1106,9 @@ theming APIs. Use the tokens rather than targeting individual admin components.
 
 ## Mount in React Router
 
-> **Target API.** The React Router and Astro sections are the agreed spec from [ADR 0036](docs/adr/0036-framework-adapters.md). They land with [#562](https://github.com/handi7/lontar-cms/issues/562) and [#563](https://github.com/handi7/lontar-cms/issues/563).
+```bash
+pnpm add @lontar/react-router
+```
 
 ```ts
 // app/routes.ts
@@ -1141,7 +1143,11 @@ export default function AdminPage() {
 }
 ```
 
+The server has to run on Node (`@react-router/node`). [`examples/react-router`](examples/react-router) is a small working app, with pages that read content through `getLontar(config)`.
+
 ## Mount in Astro
+
+> **Target API.** This section is the agreed spec from [ADR 0036](docs/adr/0036-framework-adapters.md). It lands with [#563](https://github.com/handi7/lontar-cms/issues/563).
 
 Lontar needs server output on Node, and the React integration for the admin:
 
