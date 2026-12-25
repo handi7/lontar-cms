@@ -9,6 +9,7 @@ import {
 import { mysqlAdapter } from '@lontar/db-mysql'
 import { postgresAdapter } from '@lontar/db-postgres'
 import { localStorage } from '@lontar/storage-local'
+import { z } from 'zod'
 
 const isAdmin = (user: { role?: string } | null | undefined) => user?.role === 'admin'
 const isEditorOrAdmin = (user: { role?: string } | null | undefined) =>
@@ -143,6 +144,11 @@ const posts = collection({
       method: 'post',
       path: '/:id/archive',
       access: ({ user }) => isEditorOrAdmin(user),
+      openapi: {
+        summary: 'Archive a post',
+        description: 'Returns a published post to draft.',
+        response: z.object({ success: z.boolean() }),
+      },
       handler: async (c, { lontar, id }) => {
         if (!id) return c.json({ error: 'Missing ID' }, 400)
         await lontar.unpublish('posts', id)
@@ -154,6 +160,11 @@ const posts = collection({
       method: 'post',
       path: '/bulk-archive',
       access: ({ user }) => isEditorOrAdmin(user),
+      openapi: {
+        summary: 'Archive several posts',
+        body: z.object({ ids: z.array(z.int().positive()) }),
+        response: z.object({ success: z.boolean(), count: z.int() }),
+      },
       handler: async (c, { lontar }) => {
         const body = await c.req.json<{ ids?: Array<number | string> }>()
         const ids = body.ids ?? []
@@ -417,12 +428,17 @@ export default defineConfig({
   },
   collections: [posts, pages, categories, authors, media],
   globals: [siteSettings],
+  openapi: { info: { title: 'Next Blog API' } },
   endpoints: [
     {
       name: 'pending-posts-count',
       method: 'get',
       path: '/stats/pending-posts',
       access: ({ user }) => Boolean(user),
+      openapi: {
+        summary: 'Count the posts that are not published',
+        response: z.object({ count: z.int() }),
+      },
       handler: async (c, { lontar }) => {
         const result = await lontar.find('posts', {
           draft: true,

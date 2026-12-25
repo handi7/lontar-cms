@@ -778,6 +778,7 @@ The CLI works with both MySQL (`@lontar/db-mysql`) and PostgreSQL (`@lontar/db-p
 pnpm lontar migrate:create   # diff config against the DB schema, write a migration file
 pnpm lontar migrate          # run migrations
 pnpm lontar generate:types   # write lontar-types.ts
+pnpm lontar generate:openapi # write openapi.json
 ```
 
 ### Data-preserving localization migrations
@@ -1342,8 +1343,6 @@ The client does not cache or retry. In an app that does not have `@lontar/core` 
 
 ### OpenAPI document
 
-> **Target API.** Custom endpoints in the document and `lontar generate:openapi` are the agreed spec from [ADR 0034](docs/adr/0034-openapi-document.md). They land with [#559](https://github.com/handi7/lontar-cms/issues/559). The rest of this section works today.
-
 Lontar describes your collections, globals, custom endpoints and sign-in routes as an OpenAPI 3.1 document, generated from the config:
 
 ```http
@@ -1369,6 +1368,8 @@ pnpm lontar generate:openapi                  # writes openapi.json
 pnpm lontar generate:openapi --output api.json
 pnpm lontar generate:openapi --check          # for CI: fails when the file is out of date
 ```
+
+An API explorer such as Swagger UI or Scalar can open the file, or the URL when `access` allows it.
 
 - Request schemas come from the Zod schemas that validate the request, so limits and patterns match the server.
 - `Post`, `PostInput` and `PostUpdate` are the names in `components.schemas`, like the generated types.

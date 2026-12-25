@@ -296,7 +296,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #556 `core: config errors name the failing path` (done)
   - [x] #557 `cli: implement lontar doctor` (done)
   - [x] #558 `core: generate the OpenAPI document for collections, globals and auth` (done)
-  - [ ] #559 `core, cli: custom endpoints in the OpenAPI document and lontar generate:openapi`
+  - [x] #559 `core, cli: custom endpoints in the OpenAPI document and lontar generate:openapi` (done)
   - [ ] #560 `client: @lontar/client with typed reads and writes`
   - [ ] #561 `client: publishing, versions, uploads, auth and custom endpoints`
   - [ ] #562 `react-router: framework adapter`

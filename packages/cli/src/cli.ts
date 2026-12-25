@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { createUser } from './commands/create-user'
 import { doctor } from './commands/doctor'
+import { generateOpenApi } from './commands/generate-openapi'
 import { generateTypesCommand } from './commands/generate-types'
 import { migrate } from './commands/migrate'
 import { migrateCreate } from './commands/migrate-create'
@@ -26,6 +27,7 @@ Commands:
   migrate:create   Generate a new SQL migration from config (--name <name>, --migrations-dir <path>)
   migrate          Run pending migrations against the database (--migrations-dir <path>)
   generate:types   Generate TypeScript types from config (--output <path>)
+  generate:openapi Write the OpenAPI document (--output <path>, --check to only compare)
   doctor           Check the project and print what to fix (--migrations-dir <path>, --types <path>)
   create-user      Create a new user with --email, --password, --name, and optional --role
 
@@ -127,6 +129,16 @@ function parseGenerateTypesArgs(argv: string[]): { output?: string } {
   return { output }
 }
 
+function parseGenerateOpenApiArgs(argv: string[]): { output?: string; check: boolean } {
+  let output: string | undefined
+  for (let i = 1; i < argv.length; i++) {
+    const match = parseNamedOption(argv, i, ['--output', '-o'])
+    if (match.value !== undefined) output = match.value
+    if (match.consumedNext) i++
+  }
+  return { output, check: argv.includes('--check') }
+}
+
 function parseDoctorArgs(argv: string[]): { migrationsDir?: string; types?: string } {
   let types: string | undefined
   for (let i = 1; i < argv.length; i++) {
@@ -188,6 +200,11 @@ const COMMAND_HANDLERS: Record<string, CommandHandler> = {
   'generate:types': async (argv, globalOpts) => {
     const opts = parseGenerateTypesArgs(argv)
     await generateTypesCommand({ ...opts, envFile: globalOpts?.envFile })
+  },
+  'generate:openapi': async (argv, globalOpts) => {
+    const opts = parseGenerateOpenApiArgs(argv)
+    const upToDate = await generateOpenApi({ ...opts, envFile: globalOpts?.envFile })
+    if (!upToDate) process.exitCode = 1
   },
   doctor: async (argv, globalOpts) => {
     const report = await doctor({ ...parseDoctorArgs(argv), envFile: globalOpts?.envFile })

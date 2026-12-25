@@ -1,6 +1,7 @@
 import { Validator } from '@seriousme/openapi-schema-validator'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { fakeAdapter } from '../__fixtures__/posts'
 import {
   block,
@@ -11,14 +12,41 @@ import {
   global,
   toOpenApiDocument,
   type Config,
+  type Endpoint,
   type OpenApiDocument,
 } from '../index'
 import type { JsonSchema } from './types'
 
 const open = { read: () => true, create: () => true, update: () => true, delete: () => true }
 
+const handler: Endpoint['handler'] = (c) => c.json({})
+const category = z.object({
+  name: z.string(),
+  get children() {
+    return z.array(category)
+  },
+})
+
 const posts = collection({
   slug: 'posts',
+  endpoints: [
+    {
+      name: 'approve-post',
+      method: 'post',
+      path: '/:id/approve',
+      apiKey: true,
+      rateLimit: { window: 60, max: 5 },
+      openapi: {
+        summary: 'Approve a post',
+        description: 'Tells the author.',
+        query: z.object({ notify: z.boolean().optional(), reason: z.string() }),
+        body: z.object({ note: z.string().max(500), at: z.date().optional() }),
+        response: z.object({ approved: z.boolean() }),
+      },
+      handler,
+    },
+    { name: 'undo', method: 'delete', path: '/:id/approve', handler },
+  ],
   versions: { drafts: true },
   access: open,
   pagination: { defaultLimit: 25, maxLimit: 50 },
@@ -61,6 +89,7 @@ const media = collection({
 })
 const settings = global({
   slug: 'site-settings',
+  endpoints: [{ name: 'reset', method: 'post', path: '/reset', handler }],
   versions: { drafts: true },
   fields: { siteName: f.text({ required: true }) },
 })
@@ -81,6 +110,24 @@ const config = defineConfig({
   localization: { locales: ['en', 'id'], defaultLocale: 'en' },
   collections: [posts, authors, media],
   globals: [settings, footer],
+  endpoints: [
+    {
+      name: 'tree',
+      method: 'get',
+      path: '/tree/:kind',
+      access: () => true,
+      openapi: { response: category },
+      handler,
+    },
+    {
+      name: 'plain',
+      method: 'put',
+      path: '/plain',
+      openapi: { body: { type: 'object', properties: { a: { type: 'string' } } } },
+      handler,
+    },
+    { name: 'internal', method: 'get', path: '/internal', openapi: false, handler },
+  ],
 })
 const document = toOpenApiDocument(config)
 
@@ -268,6 +315,115 @@ describe('toOpenApiDocument', () => {
     })
   })
 
+  describe('custom endpoints', () => {
+    it('are described with their Zod schemas', () => {
+      expect(document.paths['/posts/{id}/approve']!.post).toEqual({
+        operationId: 'posts_endpoint_approvePost',
+        summary: 'Approve a post',
+        description: 'Tells the author.',
+        tags: ['posts'],
+        security: [{ session: [] }, { apiKey: [] }],
+        parameters: [
+          { $ref: '#/components/parameters/id' },
+          { name: 'notify', in: 'query', schema: { type: 'boolean' } },
+          { name: 'reason', in: 'query', required: true, schema: { type: 'string' } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  note: { type: 'string', maxLength: 500 },
+                  at: { type: 'string', format: 'date-time' },
+                },
+                required: ['note'],
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: 'The result.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { approved: { type: 'boolean' } },
+                  required: ['approved'],
+                  additionalProperties: false,
+                },
+              },
+            },
+          },
+          400: { $ref: '#/components/responses/BadRequest' },
+          401: { $ref: '#/components/responses/Unauthorized' },
+          403: { $ref: '#/components/responses/Forbidden' },
+          429: { $ref: '#/components/responses/TooManyRequests' },
+        },
+      })
+    })
+
+    it('are listed without a description, next to other methods of the path', () => {
+      const undo = document.paths['/posts/{id}/approve']!.delete
+      expect(undo).toMatchObject({ operationId: 'posts_endpoint_undo', summary: 'undo' })
+      expect(undo!.responses['200']).toEqual({ description: 'Whatever the endpoint returns.' })
+      expect(document.paths['/globals/site-settings/reset']!.post).toMatchObject({
+        operationId: 'globals_siteSettings_endpoint_reset',
+        security: [{ session: [] }],
+      })
+    })
+
+    it('can accept anyone when they have an access function, and take JSON Schema', () => {
+      const tree = document.paths['/tree/{kind}']!.get!
+      expect(tree.security).toEqual([{ session: [] }, {}])
+      expect(tree.parameters).toEqual([
+        { name: 'kind', in: 'path', required: true, schema: { type: 'string' } },
+      ])
+      expect(tree.tags).toEqual(['endpoints'])
+      expect(document.paths['/plain']!.put!.requestBody!.content).toEqual({
+        'application/json': {
+          schema: { type: 'object', properties: { a: { type: 'string' } } },
+        },
+      })
+    })
+
+    it('keep a schema that refers to itself valid', () => {
+      const accepts = validatorOf(document, 'EndpointTreeResponse')
+      expect(accepts({ name: 'a', children: [{ name: 'b', children: [] }] })).toBe(true)
+      expect(accepts({ name: 'a', children: [{ name: 1, children: [] }] })).toBe(false)
+    })
+
+    it('are left out with `openapi: false`', () => {
+      expect(document.paths).not.toHaveProperty(['/internal'])
+    })
+
+    it('report a description that is not valid', () => {
+      const define = (endpoint: object) => () =>
+        defineConfig({
+          ...config,
+          endpoints: [{ name: 'x', method: 'post', path: '/x', handler, ...endpoint }],
+        })
+      const where = 'endpoints.x.openapi'
+      const paths = (endpoint: object): string[] => {
+        try {
+          define(endpoint)()
+          return []
+        } catch (error) {
+          return (error as { details: { path: string }[] }).details.map((detail) => detail.path)
+        }
+      }
+      expect(paths({ openapi: true })).toEqual([where])
+      expect(paths({ openapi: { summary: 1 } })).toEqual([`${where}.summary`])
+      expect(paths({ openapi: { body: 'x' } })).toEqual([`${where}.body`])
+      expect(paths({ openapi: { response: { _def: {} } } })).toEqual([`${where}.response`])
+      expect(paths({ openapi: { query: z.string() } })).toEqual([`${where}.query`])
+      expect(paths({ method: 'get', openapi: { body: z.object({}) } })).toEqual([`${where}.body`])
+      expect(paths({ openapi: { query: z.object({}), body: { type: 'object' } } })).toEqual([])
+    })
+  })
+
   it('uses the info of the config and the address of the app', () => {
     const doc = toOpenApiDocument(
       { ...config, openapi: { info: { title: 'Acme API', version: '2.1.0' } } },
@@ -287,6 +443,7 @@ describe('toOpenApiDocument', () => {
       'ALL /auth/admin/*',
       'GET /_lontar/openapi.json',
       'POST /globals/:slug',
+      'GET /internal', // `openapi: false`
     ]
     const isInternal = (route: string) =>
       undocumented.includes(route) ||

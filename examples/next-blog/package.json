@@ -10,6 +10,7 @@
     "migrate:create": "lontar migrate:create",
     "migrate": "lontar migrate",
     "generate:types": "lontar generate:types",
+    "generate:openapi": "lontar generate:openapi",
     "seed": "tsx scripts/seed.ts",
     "fetch:posts": "tsx scripts/fetch-posts.ts",
     "typecheck": "tsc --noEmit",
@@ -23,7 +24,8 @@
     "@lontar/db-postgres": "workspace:*",
     "@lontar/next": "workspace:*",
     "@lontar/preview": "workspace:*",
-    "@lontar/storage-local": "workspace:*"
+    "@lontar/storage-local": "workspace:*",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@lontar/cli": "workspace:*",
