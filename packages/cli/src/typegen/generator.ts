@@ -1,5 +1,8 @@
 import {
+  claimName,
   flattenFields,
+  resolveTypeNames,
+  toPascalCase,
   type ArrayField,
   type Block,
   type BlocksField,
@@ -16,58 +19,12 @@ import {
   type UploadField,
 } from '@lontar/core'
 
-const UNCOUNTABLE_WORDS = new Set(['media', 'news', 'series', 'species'])
-
-function isPluralSuffix(lower: string): boolean {
-  return (
-    lower.endsWith('sses') ||
-    lower.endsWith('shes') ||
-    lower.endsWith('ches') ||
-    lower.endsWith('xes') ||
-    lower.endsWith('zes')
-  )
-}
-
-function isImmutableEnding(lower: string): boolean {
-  return UNCOUNTABLE_WORDS.has(lower) || lower.endsWith('us') || lower.endsWith('is')
-}
-
-export function singularize(word: string): string {
-  const lower = word.toLowerCase()
-  if (isImmutableEnding(lower)) {
-    return word
-  }
-  if (lower.endsWith('ies') && lower.length > 4) {
-    return word.slice(0, -3) + 'y'
-  }
-  if (isPluralSuffix(lower)) {
-    return word.slice(0, -2)
-  }
-  if (lower.endsWith('s') && !lower.endsWith('ss')) {
-    return word.slice(0, -1)
-  }
-  return word
-}
-
-export function toPascalCase(str: string): string {
-  const parts = str.split(/[^a-zA-Z0-9]+/).filter(Boolean)
-  if (parts.length === 0) return 'Document'
-  return parts.map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join('')
-}
-
-export function resolveCollectionInterfaceName(col: CollectionConfig): string {
-  if (col.labels?.singular) {
-    return toPascalCase(col.labels.singular)
-  }
-  return toPascalCase(singularize(col.slug))
-}
-
-export function resolveGlobalInterfaceName(glob: GlobalConfig): string {
-  if (glob.label) {
-    return toPascalCase(glob.label)
-  }
-  return toPascalCase(glob.slug)
-}
+export {
+  resolveCollectionInterfaceName,
+  resolveGlobalInterfaceName,
+  singularize,
+  toPascalCase,
+} from '@lontar/core'
 
 function formatFieldName(name: string): string {
   return /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) ? name : JSON.stringify(name)
@@ -517,54 +474,17 @@ function renderModuleAugmentation(
   return `declare module '@lontar/core' {\n  interface UserRoleExtension {\n    role: UserRole\n  }\n  interface LontarLocaleExtension {\n    locale: Locale\n  }\n  interface LontarCollections {\n${colLines.join('\n')}\n  }\n  interface LontarCollectionsAll {\n${colAllLines.join('\n')}\n  }\n${inputLines}  interface LontarGlobals {\n${globLines.join('\n')}\n  }\n  interface LontarGlobalsAll {\n${globAllLines.join('\n')}\n  }\n}`
 }
 
-function buildEntityNameMap<T extends { slug: string }>(
-  items: readonly T[],
-  resolver: (item: T) => string,
-  suffix: string,
-  usedNames: Set<string>,
-): Map<string, string> {
-  const map = new Map<string, string>()
-  for (const item of items) {
-    let name = resolver(item)
-    while (usedNames.has(name)) {
-      name = `${name}${suffix}`
-    }
-    usedNames.add(name)
-    map.set(item.slug, name)
-  }
-  return map
-}
-
 export function generateTypes(config: Config): string {
   const collections = config.collections ?? []
   const globals = config.globals ?? []
   const localeCodes = extractLocaleCodes(config)
   const hasLocalization = localeCodes.length > 0
 
-  const usedNames = new Set<string>([
-    'Config',
-    'LontarCollections',
-    'LontarCollectionsAll',
-    'LontarCollectionsInput',
-    'LontarGlobals',
-    'LontarGlobalsAll',
-    'LontarLocaleExtension',
-    'Locale',
-    'UserRole',
-    'UserRoleExtension',
-  ])
-  const collectionMap = buildEntityNameMap(
-    collections,
-    resolveCollectionInterfaceName,
-    'Doc',
-    usedNames,
-  )
-  const globalMap = buildEntityNameMap(globals, resolveGlobalInterfaceName, 'Global', usedNames)
-  const inputMap = buildEntityNameMap(
-    collections.filter((col) => getJoinFieldNames(col).length > 0),
-    (col) => `${collectionMap.get(col.slug)!}Input`,
-    'Data',
-    usedNames,
+  const { collections: collectionMap, globals: globalMap, used } = resolveTypeNames(config)
+  const inputMap = new Map(
+    collections
+      .filter((col) => getJoinFieldNames(col).length > 0)
+      .map((col) => [col.slug, claimName(`${collectionMap.get(col.slug)!}Input`, 'Data', used)]),
   )
 
   const sections: string[] = [

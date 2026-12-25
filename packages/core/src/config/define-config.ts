@@ -35,6 +35,7 @@ import type {
 import { validateAdminConfig } from './validate-admin'
 import { validateActions } from './validate-actions'
 import { validateEndpoints } from './validate-endpoints'
+import { validateOpenApi } from './validate-openapi'
 import { nestedFields, validateShape } from './validate-shape'
 
 const SLUG = /^[a-z][a-z0-9-]*$/
@@ -115,6 +116,7 @@ function validateConfig(config: Config): ConfigIssue[] {
   const issues = validateSecret(config.secret)
   issues.push(...validateAuth(config.auth))
   issues.push(...validatePagination('', config.pagination))
+  issues.push(...validateOpenApi(config.openapi))
   const { issues: localizationIssues, hasLocalization } = validateLocalization(config.localization)
   issues.push(...localizationIssues)
   // The checks below read into collections and fields, so they need those to have the right shape.
