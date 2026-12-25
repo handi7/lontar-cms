@@ -458,6 +458,7 @@ const Authors = collection({
 })
 ```
 
+- **`hasMany` relationships**: Stored in a junction table, on collections and globals. Globals did not store them in v0.8.0 and earlier: if a global already has such a field, run `lontar migrate:create` and `lontar migrate` after upgrading, then enter the published values again. Values in a pending draft are kept and stored when you publish it.
 - **Polymorphic relationships**: Hold `{ relationTo, value }` references. In single relationships, they are stored as flattened `${field}__relation_to` and `${field}__id` columns; in `hasMany`, they use a junction table.
 - **Join fields**: Virtual and read-only (zero database columns, excluded from version snapshots). Batched automatically to prevent N+1 queries and terminated by `depth`. Sending a value for one in a create or update is rejected with `400`; change the relationship on the other document instead. `lontar generate:types` marks joins `readonly` and generates an input type without them (`AuthorInput`), which `create` and `update` in the Local API use.
 - **Join fields in the admin**: The edit form lists the related documents in a read-only panel, `limit` per page, with links to them. The panel is hidden when the user cannot read the join or its target collection. It needs read access to the `on` field and to every field in the join's `where`; without it the panel shows an error.

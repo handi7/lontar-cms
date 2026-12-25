@@ -940,6 +940,21 @@ async function runInvalidLocale() {
     expect(invalidErrors?.some((msg) => msg.includes('misspelled-locale'))).toBe(true)
   }, 15000)
 
+  it('generates list types for hasMany relationships on globals (#542)', () => {
+    const output = generateTypes({
+      secret: 'test-secret',
+      db: {} as never,
+      collections: [{ slug: 'posts', fields: { title: { type: 'text' } } }],
+      globals: [
+        {
+          slug: 'menu',
+          fields: { links: { type: 'relationship', relationTo: 'posts', hasMany: true } },
+        },
+      ],
+    })
+    expect(output).toMatch(/export interface Menu \{[^}]*links\?: \(?(number|Post)[^\n]*\[\]/)
+  })
+
   it('generates string[] and number[] types for hasMany text and number fields', () => {
     const config: Config = {
       secret: 'test-secret',

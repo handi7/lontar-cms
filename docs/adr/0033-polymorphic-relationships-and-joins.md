@@ -65,7 +65,7 @@ type PolymorphicHasManyValue = PolymorphicValue[]
      - `${fieldName}__id`: `int` / `bigint` storing the target document primary key.
    - **Rationale**: Keeps native relational integer types, avoids JSON serialization overhead, and enables database-level B-tree indexing on `${fieldName}__id` and `${fieldName}__relation_to`.
 2. **Top-level `hasMany` Polymorphic Relationships**:
-   - Stored in a dedicated junction table `${parentTable}_${fieldName}` with columns:
+   - Stored in a dedicated junction table `${parentTable}_${fieldName}`, for collections and globals, with columns:
      - `id`: auto-incrementing primary key.
      - `parent_id`: foreign key to parent document `id`.
      - `relation_to`: `varchar(255)` identifying the target collection.

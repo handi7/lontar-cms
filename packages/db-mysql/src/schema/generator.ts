@@ -317,7 +317,7 @@ function collectImports(
   globals: readonly GlobalConfig[] = [],
 ): string[] {
   const imports = new Set<string>(AUTH_BASE_IMPORTS)
-  if (findJunctionTables(collections).length > 0) {
+  if (findJunctionTables([...collections, ...globals]).length > 0) {
     imports.add('unique')
   }
   for (const collection of collections) {
@@ -579,13 +579,15 @@ interface JunctionTableSpec {
   isPolymorphic: boolean
 }
 
-function findJunctionTables(collections: readonly CollectionConfig[]): JunctionTableSpec[] {
+function findJunctionTables(
+  entities: ReadonlyArray<CollectionConfig | GlobalConfig>,
+): JunctionTableSpec[] {
   const specs: JunctionTableSpec[] = []
-  for (const col of collections) {
-    for (const { name, field } of flattenGroupFields(col.fields)) {
+  for (const entity of entities) {
+    for (const { name, field } of flattenGroupFields(entity.fields)) {
       if (field.type === 'relationship' && field.hasMany) {
         specs.push({
-          tableName: getJunctionTableName(col.slug, name),
+          tableName: getJunctionTableName(entity.slug, name),
           isLocalized: Boolean(field.localized),
           isPolymorphic: Array.isArray(field.relationTo),
         })
@@ -595,8 +597,8 @@ function findJunctionTables(collections: readonly CollectionConfig[]): JunctionT
   return specs
 }
 
-function renderJunctionTables(collections: readonly CollectionConfig[]): string {
-  return findJunctionTables(collections)
+function renderJunctionTables(entities: ReadonlyArray<CollectionConfig | GlobalConfig>): string {
+  return findJunctionTables(entities)
     .map((s) => renderJunctionTable(s.tableName, s.isLocalized, s.isPolymorphic))
     .join('\n\n')
 }
@@ -659,7 +661,7 @@ export function generateSchemaFile(config: Config): string {
     .join('\n\n')
   const versionsSection = renderVersionsTables(config.collections, globals)
   const globalSection = globals.map((g) => renderGlobal(g, localeCodes)).join('\n\n')
-  const junctionSection = renderJunctionTables(config.collections)
+  const junctionSection = renderJunctionTables([...config.collections, ...globals])
   const sections = [
     authSection,
     collectionSection,

@@ -65,7 +65,7 @@ import {
   collectionToTable,
   createVersionsTable,
   flattenGroupFields,
-  getCollectionJunctionTables,
+  getEntityJunctionTables,
   getLocaleCodes,
   globalToTable,
   type DynamicTable,
@@ -1683,12 +1683,12 @@ function getEntityVersionsTable(
 
 function getJunctionTables(
   caches: AdapterCaches,
-  collection: CollectionConfig,
+  entity: CollectionConfig | GlobalConfig,
 ): Record<string, JunctionTable> {
-  let tables = caches.junctionTablesCache.get(collection.slug)
+  let tables = caches.junctionTablesCache.get(entity.slug)
   if (!tables) {
-    tables = getCollectionJunctionTables(collection)
-    caches.junctionTablesCache.set(collection.slug, tables)
+    tables = getEntityJunctionTables(entity)
+    caches.junctionTablesCache.set(entity.slug, tables)
   }
   return tables
 }
@@ -1969,12 +1969,12 @@ function pushTargetRelationId(
 async function syncHasManyRelations(
   executor: DbExecutor,
   caches: AdapterCaches,
-  collection: CollectionConfig,
+  entity: CollectionConfig | GlobalConfig,
   parentId: number,
   data: DocumentData,
   localeCtx?: ResolvedLocaleContext,
 ): Promise<void> {
-  const junctionTables = getJunctionTables(caches, collection)
+  const junctionTables = getJunctionTables(caches, entity)
   for (const [name, jTable] of Object.entries(junctionTables)) {
     const val = extractRelationData(data, name)
     if (val !== undefined) {
@@ -2072,12 +2072,12 @@ async function populateStandardHasMany(
 async function populateHasManyRelations(
   executor: DbExecutor,
   caches: AdapterCaches,
-  collection: CollectionConfig,
+  entity: CollectionConfig | GlobalConfig,
   docs: StoredDoc[],
   localeCtx?: ResolvedLocaleContext,
 ): Promise<void> {
   if (docs.length === 0) return
-  const junctionTables = getJunctionTables(caches, collection)
+  const junctionTables = getJunctionTables(caches, entity)
   const junctionEntries = Object.entries(junctionTables)
   if (junctionEntries.length === 0) return
 
@@ -2491,6 +2491,25 @@ async function findJoinedDocs(
   }
 }
 
+/** The row of a global without its `hasMany` relationships, which live in junction tables. */
+async function findGlobalRow(
+  executor: DbExecutor,
+  caches: AdapterCaches,
+  global: GlobalConfig,
+  forUpdate?: boolean,
+  localeCtx?: ResolvedLocaleContext,
+  localization?: LocalizationConfig,
+): Promise<StoredDoc | null> {
+  const table = getGlobalTable(caches, global, localization)
+  const baseQuery = executor.select().from(table).limit(1)
+  const query = forUpdate ? baseQuery.for('update') : baseQuery
+  const [row] = (await query) as [Record<string, unknown> | undefined]
+  if (!row) return null
+  return localeCtx && localeCtx.allLocales.length > 0
+    ? projectStoredDoc(row, global.fields, localeCtx)
+    : toStoredDoc(row, global.fields)
+}
+
 async function findGlobalDoc(
   executor: DbExecutor,
   caches: AdapterCaches,
@@ -2500,14 +2519,10 @@ async function findGlobalDoc(
   localization?: LocalizationConfig,
 ): Promise<StoredDoc | null> {
   try {
-    const table = getGlobalTable(caches, global, localization)
-    const baseQuery = executor.select().from(table).limit(1)
-    const query = forUpdate ? baseQuery.for('update') : baseQuery
-    const [row] = (await query) as [Record<string, unknown> | undefined]
-    if (!row) return null
-    return localeCtx && localeCtx.allLocales.length > 0
-      ? projectStoredDoc(row, global.fields, localeCtx)
-      : toStoredDoc(row, global.fields)
+    const doc = await findGlobalRow(executor, caches, global, forUpdate, localeCtx, localization)
+    if (!doc) return null
+    await populateHasManyRelations(executor, caches, global, [doc], localeCtx)
+    return doc
   } catch (err) {
     handleDatabaseError(err, toErrorContext(global))
   }
@@ -2524,25 +2539,25 @@ async function updateGlobalDoc(
   try {
     return await executor.transaction(async (tx) => {
       const table = getGlobalTable(caches, global, localization)
-      const existing = await findGlobalDoc(tx, caches, global, true, undefined, localization)
+      const existing = await findGlobalRow(tx, caches, global, true, undefined, localization)
       const values =
         localeCtx && localeCtx.allLocales.length > 0
           ? sanitizeDataWithLocale(global.fields, data, localeCtx, existing ?? undefined)
           : sanitizeData(global, data)
 
+      let parentId: number
       if (existing) {
-        const setValues = {
-          ...values,
-          updatedAt: new Date(),
-        } as unknown as UpdateSetValues
-        await tx
-          .update(table)
-          .set(setValues)
-          .where(eq(table.id, Number(existing.id)))
+        parentId = Number(existing.id)
+        const setValues = { ...values, updatedAt: new Date() } as unknown as UpdateSetValues
+        await tx.update(table).set(setValues).where(eq(table.id, parentId))
       } else {
-        const insertValues = values as unknown as InsertValues
-        await tx.insert(table).values(insertValues)
+        const [inserted] = (await tx
+          .insert(table)
+          .values(values as unknown as InsertValues)
+          .returning({ id: table.id })) as unknown as [{ id: number }]
+        parentId = Number(inserted.id)
       }
+      await syncHasManyRelations(tx, caches, global, parentId, data, localeCtx)
 
       const updated = await findGlobalDoc(tx, caches, global, false, localeCtx, localization)
       if (!updated) {
