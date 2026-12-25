@@ -290,7 +290,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #551 `docs: ADR 0034 and API for the OpenAPI document` (done)
   - [x] #552 `docs: ADR 0035 and API for @lontar/client` (done)
   - [x] #553 `docs: ADR 0036 and API for framework adapters` (done)
-  - [ ] #554 `docs: ADR 0037 and API for create-lontar-app and lontar doctor`
+  - [x] #554 `docs: ADR 0037 and API for create-lontar-app and lontar doctor` (done)
   - [ ] #555 `docs: ADR 0038 for the docs site`
   - [ ] #556 `core: config errors name the failing path`
   - [ ] #557 `cli: implement lontar doctor`
