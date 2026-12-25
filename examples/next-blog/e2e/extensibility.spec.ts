@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { openTab } from './helpers'
 
 test.describe('Extensibility (#471)', () => {
   const adminEmail = 'admin@example.com'
@@ -34,6 +35,8 @@ test.describe('Extensibility (#471)', () => {
     const widget = page.getByTestId('pending-posts-widget')
     await expect(widget).toBeVisible()
 
+    // The widget shows "..." until its request finishes.
+    await expect(page.getByTestId('pending-posts-count')).toHaveText(/^\d+$/)
     const initialText = await page.getByTestId('pending-posts-count').textContent()
     const initialCount = Number(initialText?.trim() || '0')
 
@@ -73,6 +76,7 @@ test.describe('Extensibility (#471)', () => {
     await page.goto('/admin/posts/create')
     await page.locator('input[name="title"]').fill(title)
 
+    await openTab(page, 'Settings')
     const starRating = page.getByTestId('star-rating')
     await expect(starRating).toBeVisible()
 
@@ -88,6 +92,7 @@ test.describe('Extensibility (#471)', () => {
     // Open edit view to verify rating persisted
     await postLink.click()
     await expect(page.getByRole('heading', { name: /Edit Post/ })).toBeVisible()
+    await openTab(page, 'Settings')
     await expect(page.getByTestId('star-rating-value')).toHaveText('4/5')
   })
 

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { openTab } from './helpers'
 
 test.describe('Next.js Blog M8: Drafts, Live Preview and Revalidation', () => {
   const adminEmail = 'admin@example.com'
@@ -67,6 +68,8 @@ test.describe('Next.js Blog M8: Drafts, Live Preview and Revalidation', () => {
     await expect(page.getByRole('heading', { name: 'Create Post' })).toBeVisible()
     await page.locator('input[name="title"]').fill(draftTitle)
 
+    await openTab(page, 'Settings')
+
     // Select Author (the search opens in a popover)
     await page.locator('[data-testid="relationship-open-search"]').first().click()
     const authorSearchInput = page.locator('input[data-testid="relationship-search"]').first()
@@ -76,6 +79,7 @@ test.describe('Next.js Blog M8: Drafts, Live Preview and Revalidation', () => {
     await authorOption.click()
 
     // Fill rich text
+    await openTab(page, 'Content')
     const richTextEditor = page.locator('.ProseMirror')
     await richTextEditor.click()
     await richTextEditor.fill('Draft content describing upcoming architecture redesigns.')

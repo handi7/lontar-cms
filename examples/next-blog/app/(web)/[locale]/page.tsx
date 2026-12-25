@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import config from '@/lontar.config'
 import { getLontar } from '@lontar/core'
 import type { Category, Locale, Post } from '@/lontar-types'
+import { FeaturedBanner } from '@/app/components/FeaturedBanner'
 import { PostCard } from '@/app/components/PostCard'
 
 export const dynamic = 'force-dynamic'
@@ -151,7 +152,9 @@ export default async function LocaleHomePage({ params, searchParams }: LocaleHom
 
   const lontar = await getLontar(config)
 
-  const [categoriesRes, postsRes] = await Promise.all([
+  const [settings, categoriesRes, postsRes] = await Promise.all([
+    // Visitors cannot read this global, so the banner checks the document's status itself.
+    lontar.findGlobal('site-settings', { depth: 1, locale }),
     lontar.find('categories', { limit: 50, sort: 'name', overrideAccess: false }),
     lontar.find('posts', {
       sort: '-publishedAt',
@@ -194,6 +197,8 @@ export default async function LocaleHomePage({ params, searchParams }: LocaleHom
             : 'A blog powered by Lontar CMS. Content, relationships, rich text, and responsive media served seamlessly through the Local API.'}
         </p>
       </section>
+
+      <FeaturedBanner featured={settings.featured} locale={locale} />
 
       <CategoryFilter categories={categories} activeCategory={activeCategory} locale={locale} />
 

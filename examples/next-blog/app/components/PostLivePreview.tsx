@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useLivePreview } from '@lontar/preview/react'
 import type { Author, Category, Media, Post } from '@/lontar-types'
+import { PostEmbed, PostTags } from '@/app/components/PostExtras'
 import { RichText } from '@/app/components/RichText'
 
 export interface PostLivePreviewProps {
@@ -24,13 +25,30 @@ function formatDate(dateStr?: string | null): string {
   }
 }
 
-function PostMetaBar({
-  author,
-  publishedAt,
-}: {
+/** Page width per `postLayout`. `minimal` also leaves the cover out. */
+const LAYOUT_WIDTHS = { standard: '820px', wide: '1040px', minimal: '680px' } as const
+
+interface AuthorLinkProps {
+  author: Author
+  locale?: string
+}
+
+function AuthorLink({ author, locale }: AuthorLinkProps) {
+  const href = locale ? `/${locale}/authors/${author.id}` : `/authors/${author.id}`
+  return (
+    <Link href={href} style={{ color: 'inherit' }}>
+      {author.name}
+    </Link>
+  )
+}
+
+interface PostMetaBarProps {
   author?: Author | null
   publishedAt?: string | null
-}) {
+  locale?: string
+}
+
+function PostMetaBar({ author, publishedAt, locale }: PostMetaBarProps) {
   return (
     <div
       style={{
@@ -46,7 +64,7 @@ function PostMetaBar({
     >
       {author && (
         <div data-testid="post-author" style={{ fontWeight: 600, color: '#0f172a' }}>
-          By {author.name}
+          By <AuthorLink author={author} locale={locale} />
         </div>
       )}
       {publishedAt && <div data-testid="post-date">Published on {formatDate(publishedAt)}</div>}
@@ -196,9 +214,13 @@ export function PostLivePreview({ initialPost, serverUrl, locale }: PostLivePrev
   const author = extractAuthor(post.author)
   const categories = extractCategories(post.categories)
   const backHref = locale ? `/${locale}` : '/'
+  const layout = post.postLayout ?? 'standard'
 
   return (
-    <article style={{ maxWidth: '820px', margin: '0 auto', padding: '2.5rem 1.5rem' }}>
+    <article
+      data-layout={layout}
+      style={{ maxWidth: LAYOUT_WIDTHS[layout], margin: '0 auto', padding: '2.5rem 1.5rem' }}
+    >
       <div
         style={{
           display: 'flex',
@@ -240,8 +262,8 @@ export function PostLivePreview({ initialPost, serverUrl, locale }: PostLivePrev
         {post.title}
       </h1>
 
-      <PostMetaBar author={author} publishedAt={post.publishedAt} />
-      <CoverImage cover={coverMedia} title={post.title} />
+      <PostMetaBar author={author} publishedAt={post.publishedAt} locale={locale} />
+      {layout !== 'minimal' && <CoverImage cover={coverMedia} title={post.title} />}
 
       {post.excerpt && (
         <p
@@ -262,6 +284,8 @@ export function PostLivePreview({ initialPost, serverUrl, locale }: PostLivePrev
         <RichText content={post.content} />
       </div>
 
+      <PostEmbed code={post.embedCode} title={post.title} />
+      <PostTags tags={post.tags} />
       <AuthorBio author={author} />
     </article>
   )

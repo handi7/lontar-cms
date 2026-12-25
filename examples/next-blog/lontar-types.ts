@@ -10,14 +10,18 @@ export interface Post {
   updatedAt: string
   title: string
   slug?: string | null
+  excerpt?: string | null
+  content?: Record<string, unknown> | null
+  tags?: string[] | null
   cover?: number | Media | null
   author?: number | Author | null
   categories?: (number | Category)[] | null
-  excerpt?: string | null
-  content?: Record<string, unknown> | null
+  postLayout?: 'standard' | 'wide' | 'minimal' | null
   publishedAt?: string | null
   rating?: number | null
   editorialNotes?: string | null
+  embedCode?: string | null
+  structuredData?: Record<string, unknown> | unknown[] | string | number | boolean | null | null
 }
 
 export interface PostAllLocales {
@@ -27,14 +31,18 @@ export interface PostAllLocales {
   updatedAt: string
   title: Record<Locale, string>
   slug?: Record<Locale, string> | null
+  excerpt?: Record<Locale, string> | null
+  content?: Record<Locale, Record<string, unknown>> | null
+  tags?: string[] | null
   cover?: number | Media | null
   author?: number | Author | null
   categories?: (number | Category)[] | null
-  excerpt?: Record<Locale, string> | null
-  content?: Record<Locale, Record<string, unknown>> | null
+  postLayout?: 'standard' | 'wide' | 'minimal' | null
   publishedAt?: string | null
   rating?: number | null
   editorialNotes?: string | null
+  embedCode?: string | null
+  structuredData?: Record<string, unknown> | unknown[] | string | number | boolean | null | null
 }
 
 export interface PageLayoutHeroBlock {
@@ -129,7 +137,11 @@ export interface Author {
   updatedAt: string
   name: string
   bio?: string | null
+  location?: [number, number] | null
+  readonly posts?: { docs: Post[]; totalDocs: number }
 }
+
+export type AuthorInput = Omit<Author, 'posts'>
 
 export interface AuthorAllLocales {
   id: number
@@ -137,6 +149,8 @@ export interface AuthorAllLocales {
   updatedAt: string
   name: string
   bio?: string | null
+  location?: [number, number] | null
+  readonly posts?: { docs: Post[]; totalDocs: number }
 }
 
 export interface Media {
@@ -207,6 +221,10 @@ export interface SiteSettings {
   updatedAt: string
   siteName?: string | null
   footerText?: string | null
+  featured?:
+    | { relationTo: 'posts'; value: number | Post }
+    | { relationTo: 'pages'; value: number | Page }
+    | null
 }
 
 export interface SiteSettingsAllLocales {
@@ -215,6 +233,10 @@ export interface SiteSettingsAllLocales {
   updatedAt: string
   siteName?: string | null
   footerText?: string | null
+  featured?:
+    | { relationTo: 'posts'; value: number | Post }
+    | { relationTo: 'pages'; value: number | Page }
+    | null
 }
 
 export type UserRole = 'admin' | 'editor' | 'author'
@@ -252,6 +274,9 @@ declare module '@lontar/core' {
     categories: CategoryAllLocales
     authors: AuthorAllLocales
     media: MediaAllLocales
+  }
+  interface LontarCollectionsInput {
+    authors: AuthorInput
   }
   interface LontarGlobals {
     'site-settings': SiteSettings

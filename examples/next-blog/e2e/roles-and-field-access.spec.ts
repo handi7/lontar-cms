@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { openTab } from './helpers'
 
 test.describe('Roles and Field-Level Access Control (M10)', () => {
   const adminEmail = 'admin@example.com'
@@ -85,6 +86,7 @@ test.describe('Roles and Field-Level Access Control (M10)', () => {
     await expect(page.getByRole('heading', { name: 'Create Post' })).toBeVisible()
 
     // Verify editorialNotes field is not in the DOM
+    await openTab(page, 'Settings')
     await expect(page.locator('textarea[name="editorialNotes"]')).toHaveCount(0)
 
     // Verify publishedAt is locked/disabled for author on create view as well (#384)
@@ -93,6 +95,7 @@ test.describe('Roles and Field-Level Access Control (M10)', () => {
     await expect(createPublishedAtButton).toBeDisabled()
 
     const postTitle = `Author Article ${Date.now()}`
+    await openTab(page, 'Content')
     await page.locator('input[name="title"]').fill(postTitle)
 
     // Publish post
@@ -104,6 +107,7 @@ test.describe('Roles and Field-Level Access Control (M10)', () => {
     await expect(page.getByRole('heading', { name: /Edit Post/ })).toBeVisible()
 
     // In edit view: editorialNotes is still hidden
+    await openTab(page, 'Settings')
     await expect(page.locator('textarea[name="editorialNotes"]')).toHaveCount(0)
 
     // publishedAt is visible but disabled for author (lock indicator)
@@ -149,13 +153,16 @@ test.describe('Roles and Field-Level Access Control (M10)', () => {
     await expect(page.getByRole('heading', { name: 'Create Post' })).toBeVisible()
 
     // editorialNotes is visible and editable for Editor
+    await openTab(page, 'Settings')
     const notesInput = page.locator('textarea[name="editorialNotes"]')
     await expect(notesInput).toBeVisible()
     await expect(notesInput).toBeEnabled()
     await notesInput.fill('Editor internal review note: approved for publishing.')
 
     const postTitle = `Editor Article ${Date.now()}`
+    await openTab(page, 'Content')
     await page.locator('input[name="title"]').fill(postTitle)
+    await openTab(page, 'Settings')
 
     // publishedAt is enabled
     const publishedAtButton = page.getByRole('button', { name: 'Published At' })

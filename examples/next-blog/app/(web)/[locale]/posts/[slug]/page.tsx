@@ -3,6 +3,7 @@ import type { Metadata } from 'next'
 import config from '@/lontar.config'
 import { getLontar, type AuthUser } from '@lontar/core'
 import type { Locale, Post } from '@/lontar-types'
+import { PostStructuredData } from '@/app/components/PostExtras'
 import { PostLivePreview } from '@/app/components/PostLivePreview'
 import { getSessionUser, isEditorLoggedIn } from '@/app/lib/auth'
 
@@ -129,5 +130,10 @@ export default async function LocalePostPage({ params, searchParams }: LocalePos
     notFound()
   }
 
-  return <PostLivePreview initialPost={post} locale={locale} />
+  return (
+    <>
+      <PostStructuredData data={post.structuredData} />
+      <PostLivePreview initialPost={post} locale={locale} />
+    </>
+  )
 }

@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 /**
  * The admin's select fields are Radix Selects: a combobox button and a listbox
@@ -13,4 +13,11 @@ export function selectTrigger(page: Page, label: RegExp): Locator {
 export async function chooseOption(page: Page, label: RegExp, option: string): Promise<void> {
   await selectTrigger(page, label).click()
   await page.getByRole('option', { name: option, exact: true }).click()
+}
+
+/** Shows a panel of a `tabs` field. Fields on the other tabs stay mounted, but hidden. */
+export async function openTab(page: Page, name: string): Promise<void> {
+  const tab = page.getByRole('tab', { name: new RegExp(`^${name}`) })
+  await tab.click()
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
 }
