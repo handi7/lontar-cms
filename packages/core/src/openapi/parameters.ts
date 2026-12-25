@@ -128,7 +128,7 @@ export function whereSchema(name: string): JsonSchema {
   return {
     type: 'object',
     description:
-      'Conditions by field name or path (`seo.title`, `author.name`), all of which must match.',
+      'Conditions by field name, or by path (`seo.title`), all of which must match. A relationship is compared by ID.',
     properties: { and: list, or: list },
     additionalProperties: {
       anyOf: [
