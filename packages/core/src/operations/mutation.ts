@@ -407,12 +407,14 @@ async function compensateUpdate(
   id: number,
   originalDoc: DocumentData,
   data: DocumentData,
+  locale?: string,
 ): Promise<void> {
   try {
     await txDb.update({
       collection,
       id,
       data: buildRevertData(originalDoc, data),
+      ...(locale ? { locale } : {}),
     })
   } catch {
     // Non-fatal compensation error
@@ -627,16 +629,19 @@ function deepMergeDraftData(original: unknown, update: unknown): unknown {
   return update
 }
 
-function mergeDraftUpdateData(originalDoc: DocumentData, finalData: DocumentData): DocumentData {
+function omitRowMetadata(doc: DocumentData): DocumentData {
   const {
     id: _id,
     createdAt: _created,
     updatedAt: _updated,
     _isPublished: _published,
     ...rest
-  } = originalDoc
+  } = doc
+  return rest
+}
 
-  const result: Record<string, unknown> = { ...rest }
+function mergeDraftUpdateData(originalDoc: DocumentData, finalData: DocumentData): DocumentData {
+  const result: Record<string, unknown> = omitRowMetadata(originalDoc)
   for (const [key, val] of Object.entries(finalData)) {
     if (
       val &&
@@ -654,22 +659,94 @@ function mergeDraftUpdateData(originalDoc: DocumentData, finalData: DocumentData
   return result
 }
 
-function resolveParentRowData(args: {
-  collection: CollectionConfig
-  originalDoc: DocumentData
+interface ParentRowWrite {
+  data: DocumentData
+  /** The locale `data` is written in: `all` when it holds every locale. */
+  locale?: string
+  /** What the row held before, in the same locale as `data`. */
+  originalDoc: DocumentData | null
+}
+
+function isDraftSave(
+  entity: CollectionConfig | GlobalConfig,
+  status?: DocStatus,
+  statusTransition?: DocStatusTransition,
+): boolean {
+  return Boolean(entity.versions?.drafts && status === 'draft' && statusTransition !== 'unpublish')
+}
+
+/**
+ * Resolves what a save writes to the row of a collection document or a global. A draft of a
+ * document that is not published lives in the row itself, so the save writes the whole pending
+ * draft with the update merged in. With localization that draft holds every locale and is written
+ * as such; writing it in one locale would store `{ en, id }` as the value of that locale (#541).
+ */
+async function resolveParentRowWrite(args: {
+  entity: CollectionConfig | GlobalConfig
+  originalDoc: DocumentData | null
   finalData: DocumentData
   status?: DocStatus
   statusTransition?: DocStatusTransition
-}): DocumentData {
-  if (
-    args.collection.versions?.drafts &&
-    args.status === 'draft' &&
-    args.statusTransition !== 'unpublish' &&
-    args.originalDoc
-  ) {
-    return mergeDraftUpdateData(args.originalDoc, args.finalData)
+  locale?: string
+  config?: Config
+  /** Loads the pending draft in every locale. */
+  loadCanonicalDraft: () => Promise<DocumentData | null>
+}): Promise<ParentRowWrite> {
+  const { originalDoc, finalData, locale } = args
+  if (!originalDoc || !isDraftSave(args.entity, args.status, args.statusTransition)) {
+    return { data: finalData, locale, originalDoc }
   }
-  return args.finalData
+
+  const localization = args.config?.localization
+  const canonical = localization && locale ? await args.loadCanonicalDraft() : null
+  if (!canonical) {
+    return { data: mergeDraftUpdateData(originalDoc, finalData), locale, originalDoc }
+  }
+  const merged = mergeDraftLocaleData(
+    args.entity.fields,
+    canonical,
+    finalData,
+    locale,
+    localization?.defaultLocale,
+  )
+  return { data: omitRowMetadata(merged), locale: 'all', originalDoc: canonical }
+}
+
+/** Locks the row first, so that two locales saved at the same time don't undo each other. */
+async function loadCanonicalDraft(
+  txDb: DatabaseAdapter,
+  collection: CollectionConfig,
+  id: number,
+): Promise<DocumentData | null> {
+  const row = await txDb.findByID({ collection, id, locale: 'all', forUpdate: true })
+  if (!row) return null
+  const draft = await txDb.findLatestDraftVersion?.({ collection, parentId: id })
+  return draft?.snapshot ?? row
+}
+
+async function loadCanonicalGlobalDraft(
+  txDb: DatabaseAdapter,
+  global: GlobalConfig,
+): Promise<DocumentData | null> {
+  const row = await txDb.findGlobal({ global, locale: 'all', forUpdate: true })
+  if (!row) return null
+  const parentId = Number(row.id ?? 1)
+  const draft = await txDb.findLatestDraftVersion?.({ global, parentId })
+  return draft?.snapshot ?? row
+}
+
+/** Writes the row and returns it in the locale of the request. */
+async function writeParentRow(args: {
+  txDb: DatabaseAdapter
+  collection: CollectionConfig
+  id: number
+  write: ParentRowWrite
+  locale?: string
+}): Promise<DocumentData | null> {
+  const { txDb, collection, id, write, locale } = args
+  const written = await txDb.update({ collection, id, data: write.data, locale: write.locale })
+  if (!written || write.locale === locale) return written
+  return txDb.findByID({ collection, id, locale })
 }
 
 async function handleParentRowUpdate(args: {
@@ -690,17 +767,21 @@ async function handleParentRowUpdate(args: {
   locale?: string
   config?: Config
 }): Promise<MutationExecutionResult> {
-  const dataToUpdate = resolveParentRowData({
-    collection: args.collection,
+  const write = await resolveParentRowWrite({
+    entity: args.collection,
     originalDoc: args.originalDoc,
     finalData: args.finalData,
     status: args.status,
     statusTransition: args.statusTransition,
+    locale: args.locale,
+    config: args.config,
+    loadCanonicalDraft: () => loadCanonicalDraft(args.txDb, args.collection, args.id),
   })
-  const updated = await args.txDb.update({
+  const updated = await writeParentRow({
+    txDb: args.txDb,
     collection: args.collection,
     id: args.id,
-    data: dataToUpdate,
+    write,
     locale: args.locale,
   })
   if (!updated) {
@@ -751,8 +832,9 @@ async function handleParentRowUpdate(args: {
         args.txDb,
         args.collection,
         args.id,
-        args.originalDoc,
+        write.originalDoc ?? args.originalDoc,
         args.rawHookData,
+        write.locale === 'all' ? 'all' : undefined,
       )
     }
     throw hookErr
@@ -1161,24 +1243,6 @@ async function syncGlobalParentRowVersion(args: {
   })
 }
 
-function resolveGlobalParentRowData(args: {
-  global: GlobalConfig
-  existing: DocumentData | null
-  finalData: DocumentData
-  status?: DocStatus
-  statusTransition?: DocStatusTransition
-}): DocumentData {
-  if (
-    args.global.versions?.drafts &&
-    args.status === 'draft' &&
-    args.statusTransition !== 'unpublish' &&
-    args.existing
-  ) {
-    return mergeDraftUpdateData(args.existing, args.finalData)
-  }
-  return args.finalData
-}
-
 async function handleGlobalParentRowUpdate(args: {
   txDb: DatabaseAdapter
   global: GlobalConfig
@@ -1194,18 +1258,25 @@ async function handleGlobalParentRowUpdate(args: {
   config?: Config
 }): Promise<MutationExecutionResult> {
   const operation = args.existing ? 'update' : 'create'
-  const dataToUpdate = resolveGlobalParentRowData({
-    global: args.global,
-    existing: args.existing,
+  const write = await resolveParentRowWrite({
+    entity: args.global,
+    originalDoc: args.existing,
     finalData: args.finalData,
     status: args.status,
     statusTransition: args.statusTransition,
-  })
-  const saved = await args.txDb.updateGlobal({
-    global: args.global,
-    data: dataToUpdate,
     locale: args.locale,
+    config: args.config,
+    loadCanonicalDraft: () => loadCanonicalGlobalDraft(args.txDb, args.global),
   })
+  const written = await args.txDb.updateGlobal({
+    global: args.global,
+    data: write.data,
+    locale: write.locale,
+  })
+  const saved =
+    write.locale === args.locale
+      ? written
+      : ((await args.txDb.findGlobal({ global: args.global, locale: args.locale })) ?? written)
   const parentId = Number(saved.id ?? 1)
   const pendingDraft = await resolveGlobalUnpublishPendingDraft(
     args.txDb,

@@ -69,6 +69,89 @@ describe('mergeDraftLocaleData with a single locale', () => {
   })
 })
 
+describe('mergeDraftLocaleData with rows and cleared fields (#541)', () => {
+  const rowFields = {
+    kind: f.text(),
+    url: f.text(),
+    title: f.text({ localized: true }),
+    cta: f.group({ localized: true, fields: { label: f.text() } }),
+    links: f.array({ fields: { label: f.text({ localized: true }) } }),
+  }
+  const fields = {
+    rows: f.array({ fields: rowFields }),
+    body: f.blocks({ blocks: [{ slug: 'hero', fields: rowFields }] }),
+    hero: f.group({ fields: { heading: f.text() } }),
+    seo: f.group({ fields: { path: f.text(), title: f.text({ localized: true }) } }),
+  }
+  const stored = {
+    id: 'r1',
+    kind: 'link',
+    url: '/old',
+    title: { en: 'A', id: 'B' },
+    cta: { label: { en: 'Go', id: 'Ayo' } },
+    links: [{ id: 'l1', label: { en: 'one', id: 'satu' } }],
+  }
+
+  it('drops what a row leaves out and keeps the other locales of the rest', () => {
+    const edit = { id: 'r1', kind: 'text', title: 'C', cta: { label: 'Mari' } }
+    const expected = {
+      id: 'r1',
+      kind: 'text',
+      title: { en: 'A', id: 'C' },
+      cta: { label: { en: 'Go', id: 'Mari' } },
+    }
+    expect(mergeDraftLocaleData(fields, { rows: [stored] }, { rows: [edit] }, 'id', 'en')).toEqual({
+      rows: [expected],
+    })
+    const block = { blockType: 'hero' }
+    expect(
+      mergeDraftLocaleData(
+        fields,
+        { body: [{ ...stored, ...block }] },
+        { body: [{ ...edit, ...block }] },
+        'id',
+        'en',
+      ),
+    ).toEqual({ body: [{ ...expected, ...block }] })
+  })
+
+  it('restores a row without the fields it did not have', () => {
+    const restored = { id: 'r1', kind: 'text', title: { en: 'A0' } }
+    expect(
+      mergeDraftLocaleData(fields, { rows: [stored] }, { rows: [restored] }, 'all', 'en'),
+    ).toEqual({ rows: [{ id: 'r1', kind: 'text', title: { en: 'A0', id: 'B' } }] })
+  })
+
+  it('stores every localized field of a new row per locale', () => {
+    const row = { title: 'C', cta: { label: 'Mari' }, links: [{ label: 'dua' }] }
+    expect(mergeDraftLocaleData(fields, { rows: [stored] }, { rows: [row] }, 'id', 'en')).toEqual({
+      rows: [
+        {
+          title: { id: 'C' },
+          cta: { label: { id: 'Mari' } },
+          links: [{ label: { id: 'dua' } }],
+        },
+      ],
+    })
+  })
+
+  it('clears rows and groups that are set to null, but not the other locales of a group', () => {
+    const original = {
+      rows: [stored],
+      body: [{ ...stored, blockType: 'hero' }],
+      hero: { heading: 'H' },
+      seo: { path: '/x', title: { en: 'A', id: 'B' } },
+    }
+    const cleared = { rows: null, body: null, hero: null, seo: null }
+    expect(mergeDraftLocaleData(fields, original, cleared, 'id', 'en')).toEqual({
+      rows: null,
+      body: null,
+      hero: null,
+      seo: { path: null, title: { en: 'A', id: null } },
+    })
+  })
+})
+
 describe('resolveOperationLocale with localization.fallback', () => {
   const make = (fallback?: boolean) =>
     ({

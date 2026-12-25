@@ -360,6 +360,11 @@ This fulfills the contract established in ADR 0023 §10 without altering the ver
 - Pending draft work in `locale=en` or other languages is **never overwritten** by edits in `locale=id`.
 - Live preview (`?draft=true&locale=id`) resolves against the latest draft snapshot, showing the in-progress Indonesian translation, while public visitors continue seeing the live published content (or fallback).
 
+- A document that was never published keeps its draft in the parent row. Saving it merges the edit into the latest snapshot and writes the row with `locale: 'all'`, after locking the row, so fields and locales that the edit leaves out stay as they are (#541).
+- `array` and `blocks` rows in such an edit are replaced as a whole, as in a published save: a field that a row leaves out is removed. Localized fields that the row does send keep their other locales. This includes relationships, nested containers and localized groups inside a row, which are stored as a dictionary per field.
+- Setting a group to `null` clears its shared fields, and its localized fields only in the locale being edited.
+- Before #541 such a save could store the dictionary of every locale as the value of one locale. Adapters repair that content when they read a row or a snapshot, and the next save stores it repaired. Until then filters and sorting still see the damaged value. Not repairable: `json` and `code` fields, which may hold such JSON on purpose, and text on MySQL, which was stored as `[object Object]` and reads as empty. That text is only read as empty on MySQL, and never in `code` fields. Older versions of the document can still hold the original text.
+
 #### D. Publishing and Restoration
 
 - **Publishing**: When an editor publishes, the latest draft values for the document (including all translations currently present in the draft) are copied to the parent table columns (`title_en`, `title_id`), and `_status` is set to `'published'`.
