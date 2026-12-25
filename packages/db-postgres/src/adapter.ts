@@ -76,6 +76,7 @@ import {
   extractPolymorphicFromRow,
   flattenPointValue,
   flattenPolymorphicValue,
+  getRepairContext,
   projectStoredDoc,
   resolveLocaleContext,
   sanitizeDataWithLocale,
@@ -2596,8 +2597,8 @@ function readVersionRow(
 ): StoredVersion {
   const version = rowToVersionDoc(row)
   if (!localization) return version
-  const locales = getLocaleCodes(localization)
-  return { ...version, snapshot: repairLocalizedDoc(version.snapshot, target.fields, locales) }
+  const repair = getRepairContext(getLocaleCodes(localization))
+  return { ...version, snapshot: repairLocalizedDoc(version.snapshot, target.fields, repair) }
 }
 
 async function updateAutosaveVersion(

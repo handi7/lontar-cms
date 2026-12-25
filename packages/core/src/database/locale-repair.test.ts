@@ -6,7 +6,7 @@ import { repairLocaleValue, repairLocalizedDoc } from './locale-repair'
 const locales = ['en', 'id', 'fr']
 const doc = (text: string) => ({ type: 'doc', content: [{ type: 'text', text }] })
 const repair = (value: unknown, field: Field = f.text(), locale = 'id') =>
-  repairLocaleValue(value, field, locale, locales)
+  repairLocaleValue(value, field, locale, { locales })
 
 describe('repairLocaleValue (#541)', () => {
   it('takes the locale out of a dictionary stored as text, however often it was nested', () => {
@@ -18,15 +18,28 @@ describe('repairLocaleValue (#541)', () => {
     expect(repair('{"en":"EN","id":"ID"}')).toBe('ID')
   })
 
-  it('empties text that MySQL stored as [object Object]', () => {
-    expect(repair('[object Object]')).toBeNull()
-    expect(repair('[object Object]', f.code())).toBeNull()
+  it('accepts any key order and locales that left the config', () => {
+    // jsonb sorts keys by length and then by name.
+    expect(repair('{"en":"EN","fr":null,"id":"ID"}')).toBe('ID')
+    expect(repair('{"id":"ID","en":"EN"}')).toBe('ID')
+    expect(repair('{"de":null,"en":"EN","id":"ID","pt-BR":"PT"}')).toBe('ID')
+    expect(repair({ de: 3, en: 1, id: 2 }, f.number())).toBe(2)
+    expect(repair({ de: null, en: doc('EN'), id: doc('ID') }, f.richText())).toEqual(doc('ID'))
+    expect(repair({ de: null, id: null, ...doc('ID') }, f.richText())).toEqual(doc('ID'))
+  })
+
+  it('empties [object Object] only where the database can have stored that', () => {
+    const lost = '[object Object]'
+    const context = { locales, lostText: lost }
+    expect(repairLocaleValue(lost, f.text(), 'id', context)).toBeNull()
+    expect(repairLocaleValue(lost, f.code(), 'id', context)).toBe(lost)
+    expect(repair(lost)).toBe(lost)
   })
 
   it.each([
     ['plain text', 'Hello {"en":"EN","id":"ID"}'],
     ['spaced JSON', '{"en": "EN", "id": "ID"}'],
-    ['another key order', '{"id":"ID","en":"EN"}'],
+    ['one locale next to a key that looks like one', '{"id":"7","url":"/x"}'],
     ['keys that are not locales', '{"en":"EN","id":"ID","note":"x"}'],
     ['a dictionary without this locale', '{"en":"EN","fr":"FR"}'],
     ['a single key', '{"id":"ID"}'],
@@ -89,7 +102,7 @@ describe('repairLocalizedDoc (#541)', () => {
           removed: damaged,
         },
         fields,
-        locales,
+        { locales },
       ),
     ).toEqual({
       title: repaired,

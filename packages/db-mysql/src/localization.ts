@@ -7,6 +7,7 @@ import {
   type Field,
   type Fields,
   type GroupField,
+  type LocaleRepairContext,
   type LocalizationConfig,
   type StoredDoc,
 } from '@lontar/core'
@@ -56,6 +57,12 @@ export function resolveLocaleContext(
     allLocales,
     defaultLocale,
   }
+}
+
+/** How to repair content that was damaged before #541. */
+export function getRepairContext(locales: readonly string[]): LocaleRepairContext {
+  // MySQL stored a dictionary in a text column as this text, so the content itself is gone.
+  return { locales, lostText: '[object Object]' }
 }
 
 function isRichTextEmpty(value: unknown): boolean {
@@ -170,7 +177,7 @@ function readLocaleValue(
   localeCtx: ResolvedLocaleContext,
 ): unknown {
   const raw = extractRawValue(row, `${colName}_${locale}`)
-  return repairLocaleValue(raw, field, locale, localeCtx.allLocales)
+  return repairLocaleValue(raw, field, locale, getRepairContext(localeCtx.allLocales))
 }
 
 function resolveLocalizedScalar(
@@ -271,17 +278,26 @@ function projectLocalizedSubfield(
   return val === undefined ? null : val
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
 function projectSingleSubfield(
   val: unknown,
   field: Field,
   localeCtx: ResolvedLocaleContext,
+  parentLocalized: boolean,
 ): unknown {
-  if (field.type === 'group' && val && typeof val === 'object' && !Array.isArray(val)) {
-    return projectJsonSubfields(val as Record<string, unknown>, field.fields, localeCtx)
+  const isLocalized = parentLocalized || Boolean(field.localized)
+  if (field.type === 'group' && isPlainObject(val)) {
+    return projectJsonSubfields(val, field.fields, localeCtx, isLocalized)
   }
-  if (field.localized) {
-    const repaired = repairLocaleDictionary(val, field, localeCtx.allLocales)
+  if (isLocalized) {
+    const repaired = repairLocaleDictionary(val, field, getRepairContext(localeCtx.allLocales))
     return projectLocalizedSubfield(repaired, field, localeCtx)
+  }
+  if ((field.type === 'array' || field.type === 'blocks') && Array.isArray(val)) {
+    return projectJsonArray(val, field.type === 'blocks' ? field.blocks : field.fields, localeCtx)
   }
   return val
 }
@@ -290,10 +306,11 @@ function projectJsonSubfields(
   item: Record<string, unknown>,
   fields: Fields,
   localeCtx: ResolvedLocaleContext,
+  parentLocalized = false,
 ): Record<string, unknown> {
   const projected = { ...item }
   for (const [name, field] of Object.entries(fields)) {
-    projected[name] = projectSingleSubfield(projected[name], field, localeCtx)
+    projected[name] = projectSingleSubfield(projected[name], field, localeCtx, parentLocalized)
   }
   return projected
 }
@@ -650,26 +667,41 @@ export function sanitizeFieldValue(field: Field | undefined, value: unknown): un
   }
 }
 
-function mergeSubfieldValue(
-  existingDict: unknown,
-  subVal: unknown,
-  subField: Field,
+/** A richText document and a polymorphic reference are objects too, but not dictionaries. */
+function isLocaleDictionary(value: unknown): value is Record<string, unknown> {
+  if (!isPlainObject(value)) return false
+  return value.type !== 'doc' && !('relationTo' in value && 'value' in value)
+}
+
+/** What a row already holds per locale. A value from before `localized` counts as the default. */
+function toLocaleDictionary(
+  existing: unknown,
   localeCtx: ResolvedLocaleContext,
+): Record<string, unknown> {
+  if (existing === null || existing === undefined) return {}
+  if (isLocaleDictionary(existing)) return existing
+  return localeCtx.defaultLocale ? { [localeCtx.defaultLocale]: existing } : {}
+}
+
+/** Writes a localized value inside a row, which is stored as a dictionary of locales. */
+function mergeSubfieldValue(
+  existing: unknown,
+  value: unknown,
+  localeCtx: ResolvedLocaleContext,
+  sanitize: (localeValue: unknown) => unknown,
 ): unknown {
-  const sanitized = sanitizeFieldValue(subField, subVal)
   if (localeCtx.isAll) {
-    return sanitized
+    if (!isLocaleDictionary(value)) return sanitize(value)
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [
+        key,
+        localeCtx.allLocales.includes(key) ? sanitize(entry) : entry,
+      ]),
+    )
   }
   const loc = localeCtx.requestedLocale
-  if (!loc) return sanitized
-  const baseDict =
-    existingDict && typeof existingDict === 'object' && !Array.isArray(existingDict)
-      ? (existingDict as Record<string, unknown>)
-      : {}
-  return {
-    ...baseDict,
-    [loc]: sanitized,
-  }
+  if (!loc) return sanitize(value)
+  return { ...toLocaleDictionary(existing, localeCtx), [loc]: sanitize(value) }
 }
 
 function processNestedGroupSubfield(
@@ -678,15 +710,22 @@ function processNestedGroupSubfield(
   subName: string,
   subField: GroupField,
   localeCtx: ResolvedLocaleContext,
+  isLocalized: boolean,
 ): void {
-  const nested = result[subName]
-  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-    const existingNested = existingItem?.[subName] as Record<string, unknown> | undefined
+  const existing = existingItem?.[subName]
+  const existingGroup = isPlainObject(existing) ? existing : undefined
+  let group = result[subName]
+  // Setting a localized group to null clears it in this locale only.
+  if (group === null && isLocalized && !localeCtx.isAll && existingGroup) {
+    group = Object.fromEntries(Object.keys(subField.fields).map((name) => [name, null]))
+  }
+  if (isPlainObject(group)) {
     result[subName] = processItemSubfields(
-      nested as Record<string, unknown>,
-      existingNested,
+      group,
+      existingGroup,
       subField.fields,
       localeCtx,
+      isLocalized,
     )
   }
 }
@@ -697,11 +736,17 @@ function processNestedContainerSubfield(
   subName: string,
   subField: Field,
   localeCtx: ResolvedLocaleContext,
+  isLocalized: boolean,
 ): void {
   const subSubFields =
     subField.type === 'blocks' ? subField.blocks : (subField as { fields: Fields }).fields
-  const existingArr = existingItem?.[subName]
-  result[subName] = processContainerItems(result[subName], subSubFields, localeCtx, existingArr)
+  const existing = existingItem?.[subName]
+  result[subName] = isLocalized
+    ? // Fields inside a localized container can't be localized, so there is nothing to merge.
+      mergeSubfieldValue(existing, result[subName], localeCtx, (items) =>
+        processContainerItems(items, subSubFields, localeCtx),
+      )
+    : processContainerItems(result[subName], subSubFields, localeCtx, existing)
 }
 
 function processSubfieldEntry(
@@ -710,17 +755,20 @@ function processSubfieldEntry(
   subName: string,
   subField: Field,
   localeCtx: ResolvedLocaleContext,
+  parentLocalized: boolean,
 ): void {
+  const isLocalized =
+    (parentLocalized || Boolean(subField.localized)) && localeCtx.allLocales.length > 0
   if (subField.type === 'group') {
-    processNestedGroupSubfield(result, existingItem, subName, subField, localeCtx)
+    processNestedGroupSubfield(result, existingItem, subName, subField, localeCtx, isLocalized)
   } else if (subField.type === 'array' || subField.type === 'blocks') {
-    processNestedContainerSubfield(result, existingItem, subName, subField, localeCtx)
-  } else if (subField.localized && localeCtx.allLocales.length > 0) {
+    processNestedContainerSubfield(result, existingItem, subName, subField, localeCtx, isLocalized)
+  } else if (isLocalized) {
     result[subName] = mergeSubfieldValue(
       existingItem?.[subName],
       result[subName],
-      subField,
       localeCtx,
+      (value) => sanitizeFieldValue(subField, value),
     )
   } else {
     result[subName] = sanitizeFieldValue(subField, result[subName])
@@ -732,6 +780,7 @@ function processItemSubfields(
   existingItem: Record<string, unknown> | undefined,
   fields: Fields,
   localeCtx: ResolvedLocaleContext,
+  parentLocalized = false,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = { ...item }
   if (!result.id) {
@@ -739,7 +788,7 @@ function processItemSubfields(
   }
   for (const [subName, subField] of Object.entries(fields)) {
     if (subName in result) {
-      processSubfieldEntry(result, existingItem, subName, subField, localeCtx)
+      processSubfieldEntry(result, existingItem, subName, subField, localeCtx, parentLocalized)
     }
   }
   return result

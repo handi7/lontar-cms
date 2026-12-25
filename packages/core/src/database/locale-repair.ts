@@ -14,21 +14,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-function isLocaleDictionary(
-  value: unknown,
-  locale: string,
-  locales: readonly string[],
-): value is LocaleDictionary {
-  return (
-    isPlainObject(value) &&
-    locale in value &&
-    Object.keys(value).every((key) => locales.includes(key))
-  )
+export interface LocaleRepairContext {
+  locales: readonly string[]
+  /** What a text column holds when the database could not store the dictionary, if known. */
+  lostText?: string
+}
+
+const LOCALE_CODE = /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,4})?$/
+
+function isLocaleKey(key: string, locales: readonly string[]): boolean {
+  return locales.includes(key) || LOCALE_CODE.test(key)
 }
 
 /**
- * PostgreSQL stored the dictionary in a text column as compact JSON. Only the exact text that the
- * old code produced counts, so JSON that an editor typed is left alone.
+ * PostgreSQL stored the dictionary in a text column as compact JSON. Only text that the old code
+ * can have produced counts, so JSON that an editor typed is left alone. Keys can be in any order,
+ * because `jsonb` sorts them, and can include locales that have left the config since.
  */
 function parseTextDictionary(
   value: string,
@@ -42,26 +43,26 @@ function parseTextDictionary(
   } catch {
     return null
   }
-  if (!isLocaleDictionary(parsed, locale, locales)) return null
-  const keys = locales.filter((code) => code in parsed)
-  const isExact =
-    keys.length > 1 &&
-    JSON.stringify(parsed, keys) === value &&
-    Object.values(parsed).every((entry) => entry === null || typeof entry === 'string')
-  return isExact ? parsed : null
+  if (!isPlainObject(parsed) || !(locale in parsed)) return null
+  const keys = Object.keys(parsed)
+  const isDamage =
+    keys.filter((key) => locales.includes(key)).length > 1 &&
+    keys.every((key) => isLocaleKey(key, locales)) &&
+    Object.values(parsed).every((entry) => entry === null || typeof entry === 'string') &&
+    JSON.stringify(parsed) === value
+  return isDamage ? parsed : null
 }
 
 function repairText(
   value: string,
   field: Field,
   locale: string,
-  locales: readonly string[],
+  context: LocaleRepairContext,
 ): unknown {
-  // MySQL stored the dictionary as this text, so the content itself is gone.
-  if (value === '[object Object]') return null
   if (!TEXT_TYPES.has(field.type)) return value
-  const dictionary = parseTextDictionary(value, locale, locales)
-  return dictionary ? repairLocaleValue(dictionary[locale] ?? null, field, locale, locales) : value
+  if (value === context.lostText) return null
+  const dictionary = parseTextDictionary(value, locale, context.locales)
+  return dictionary ? repairLocaleValue(dictionary[locale] ?? null, field, locale, context) : value
 }
 
 /** Repairs the stored value of a localized field in one locale. Undamaged values pass through. */
@@ -69,31 +70,32 @@ export function repairLocaleValue(
   value: unknown,
   field: Field,
   locale: string,
-  locales: readonly string[],
+  context: LocaleRepairContext,
 ): unknown {
   // A `json` field can hold any object, so a damaged one can't be told from a valid one.
   if (field.type === 'json') return value
-  if (typeof value === 'string') return repairText(value, field, locale, locales)
-  if (isLocaleDictionary(value, locale, locales)) {
-    return repairLocaleValue(value[locale] ?? null, field, locale, locales)
+  if (typeof value === 'string') return repairText(value, field, locale, context)
+  if (!isPlainObject(value)) return value
+  // The old merge could also add the locales to a richText document that was already there.
+  if (field.type === 'richText' && value.type === 'doc') {
+    const entries = Object.entries(value).filter(([key]) => !isLocaleKey(key, context.locales))
+    return entries.length === Object.keys(value).length ? value : Object.fromEntries(entries)
   }
-  if (field.type === 'richText' && isPlainObject(value) && locales.some((code) => code in value)) {
-    return Object.fromEntries(Object.entries(value).filter(([key]) => !locales.includes(key)))
-  }
-  return value
+  // No other field type stores an object with a locale as key.
+  return locale in value ? repairLocaleValue(value[locale] ?? null, field, locale, context) : value
 }
 
 /** Repairs every locale of a `{ en, id }` dictionary. */
 export function repairLocaleDictionary(
   value: unknown,
   field: Field,
-  locales: readonly string[],
+  context: LocaleRepairContext,
 ): unknown {
   if (!isPlainObject(value)) return value
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [
       key,
-      locales.includes(key) ? repairLocaleValue(entry, field, key, locales) : entry,
+      context.locales.includes(key) ? repairLocaleValue(entry, field, key, context) : entry,
     ]),
   )
 }
@@ -101,7 +103,7 @@ export function repairLocaleDictionary(
 function repairRows(
   rows: unknown,
   field: Field & { type: 'array' | 'blocks' },
-  locales: readonly string[],
+  context: LocaleRepairContext,
 ): unknown {
   if (!Array.isArray(rows)) return rows
   return rows.map((row: unknown): unknown => {
@@ -110,23 +112,23 @@ function repairRows(
       field.type === 'blocks'
         ? field.blocks.find((block: Block) => block.slug === row.blockType)?.fields
         : field.fields
-    return fields ? repairLocalizedDoc(row, fields, locales) : row
+    return fields ? repairLocalizedDoc(row, fields, context) : row
   })
 }
 
 function repairField(
   value: unknown,
   field: Field,
-  locales: readonly string[],
+  context: LocaleRepairContext,
   isLocalized: boolean,
 ): unknown {
   if (field.type === 'group') {
     return isPlainObject(value)
-      ? repairLocalizedDoc(value, field.fields, locales, isLocalized)
+      ? repairLocalizedDoc(value, field.fields, context, isLocalized)
       : value
   }
-  if (isLocalized) return repairLocaleDictionary(value, field, locales)
-  if (field.type === 'array' || field.type === 'blocks') return repairRows(value, field, locales)
+  if (isLocalized) return repairLocaleDictionary(value, field, context)
+  if (field.type === 'array' || field.type === 'blocks') return repairRows(value, field, context)
   return value
 }
 
@@ -134,14 +136,14 @@ function repairField(
 export function repairLocalizedDoc(
   doc: DocumentData,
   fields: Fields,
-  locales: readonly string[],
+  context: LocaleRepairContext,
   parentLocalized = false,
 ): DocumentData {
   const result: DocumentData = { ...doc }
   for (const [name, field] of Object.entries(flattenFields(fields))) {
     if (!(name in doc)) continue
     const isLocalized = parentLocalized || Boolean(field.localized)
-    result[name] = repairField(doc[name], field, locales, isLocalized)
+    result[name] = repairField(doc[name], field, context, isLocalized)
   }
   return result
 }
