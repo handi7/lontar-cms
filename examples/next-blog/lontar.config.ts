@@ -30,6 +30,15 @@ const authors = collection({
   fields: {
     name: f.text({ required: true }),
     bio: f.textarea(),
+    location: f.point({
+      admin: { description: 'Where the author is based, as longitude and latitude.' },
+    }),
+    posts: f.join({
+      collection: 'posts',
+      on: 'author',
+      sort: '-publishedAt',
+      limit: 10,
+    }),
   },
 })
 
@@ -162,38 +171,82 @@ const posts = collection({
     delete: ({ user }) => isEditorOrAdmin(user),
   },
   fields: {
-    title: f.text({ required: true, maxLength: 120, localized: true }),
-    slug: f.slug({ from: 'title', unique: true, localized: true }),
-    cover: f.upload({ relationTo: 'media' }),
-    author: f.relationship({ relationTo: 'authors' }),
-    categories: f.relationship({ relationTo: 'categories', hasMany: true }),
-    excerpt: f.textarea({ localized: true }),
-    content: f.richText({ localized: true }),
-    publishedAt: f.date({
-      access: {
-        create: ({ user }) => isEditorOrAdmin(user),
-        update: ({ user }) => isEditorOrAdmin(user),
-      },
-    }),
-    rating: f.number({
-      min: 1,
-      max: 5,
-      admin: {
-        component: 'star-rating',
-      },
-    }),
-    editorialNotes: f.textarea({
-      access: {
-        read: ({ user }) => isEditorOrAdmin(user),
-        create: ({ user }) => isEditorOrAdmin(user),
-        update: ({ user }) => isEditorOrAdmin(user),
-      },
+    postTabs: f.tabs({
+      tabs: [
+        {
+          label: 'Content',
+          fields: {
+            titleRow: f.row({
+              fields: {
+                title: f.text({ required: true, maxLength: 120, localized: true }),
+                slug: f.slug({ from: 'title', unique: true, localized: true }),
+              },
+            }),
+            excerpt: f.textarea({ localized: true }),
+            content: f.richText({ localized: true }),
+            tags: f.text({ hasMany: true, maxLength: 30, maxRows: 10 }),
+          },
+        },
+        {
+          label: 'Settings',
+          fields: {
+            cover: f.upload({ relationTo: 'media' }),
+            author: f.relationship({ relationTo: 'authors' }),
+            categories: f.relationship({ relationTo: 'categories', hasMany: true }),
+            postLayout: f.radio({
+              options: ['standard', 'wide', 'minimal'],
+              layout: 'horizontal',
+              defaultValue: 'standard',
+            }),
+            publishingRow: f.row({
+              fields: {
+                publishedAt: f.date({
+                  access: {
+                    create: ({ user }) => isEditorOrAdmin(user),
+                    update: ({ user }) => isEditorOrAdmin(user),
+                  },
+                }),
+                rating: f.number({
+                  min: 1,
+                  max: 5,
+                  admin: {
+                    component: 'star-rating',
+                  },
+                }),
+              },
+            }),
+            editorialNotes: f.textarea({
+              access: {
+                read: ({ user }) => isEditorOrAdmin(user),
+                create: ({ user }) => isEditorOrAdmin(user),
+                update: ({ user }) => isEditorOrAdmin(user),
+              },
+            }),
+            advanced: f.collapsible({
+              label: 'Advanced options',
+              initiallyCollapsed: true,
+              fields: {
+                embedCode: f.code({
+                  language: 'html',
+                  maxLength: 5000,
+                  admin: { description: 'HTML shown below the article in a sandboxed frame.' },
+                }),
+                structuredData: f.json({
+                  maxBytes: 16 * 1024,
+                  admin: { description: 'JSON-LD added to the public page for search engines.' },
+                }),
+              },
+            }),
+          },
+        },
+      ],
     }),
   },
   hooks: {
     beforeChange: [
-      ({ data, statusTransition }) => {
-        if (statusTransition === 'publish' && !data.publishedAt) {
+      // `status` also covers a post that is created as published, where no draft is published.
+      ({ data, originalDoc, status }) => {
+        if (status === 'published' && !data.publishedAt && !originalDoc?.publishedAt) {
           data.publishedAt = new Date()
         }
         return data
@@ -319,6 +372,10 @@ const siteSettings = global({
   fields: {
     siteName: f.text(),
     footerText: f.textarea(),
+    featured: f.relationship({
+      relationTo: ['posts', 'pages'],
+      admin: { description: 'A post or page highlighted on the home page.' },
+    }),
   },
 })
 

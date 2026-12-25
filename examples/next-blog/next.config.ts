@@ -18,6 +18,10 @@ const nextConfig: NextConfig = {
           destination: '/en/categories/:path*',
         },
         {
+          source: '/authors/:path*',
+          destination: '/en/authors/:path*',
+        },
+        {
           source: '/:slug((?!admin$|api$|_next$|en$|id$)[^/]+)',
           destination: '/en/:slug',
         },

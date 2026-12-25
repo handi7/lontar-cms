@@ -10,7 +10,7 @@ A complete real-world Next.js App Router blog demonstrating Lontar CMS integrati
   - `pages`: Dynamic marketing pages built with polymorphic content blocks (`hero`, `richText`, `gallery`, `callToAction`).
   - `categories` & `authors`: Taxonomies and relationship targets.
   - `media`: Image uploads with Sharp thumbnail and hero image variants.
-  - `site-settings`: Global single-document configuration.
+  - `site-settings`: Global single-document configuration, with the featured post or page.
 - **Milestone 8 Drafts & Versions**:
   - Native `_status` system field (`draft` | `published`).
   - Document sidebar with Draft and Publish controls, version history compare and restore, and autosave.
@@ -35,6 +35,16 @@ A complete real-world Next.js App Router blog demonstrating Lontar CMS integrati
     - `media`: `alt`.
   - **Routing & Navigation**: Frontend routes organized under `/[locale]/...` (`/en` and `/id`) with an interactive language switcher in the header. Untranslated content seamlessly falls back to English.
   - **Localized Live Preview & Revalidation**: Live preview automatically resolves the `{locale}` placeholder in preview URLs and passes the active locale to `useLivePreview`. Cache revalidation targets per-locale paths upon webhook delivery.
+- **Milestone 13 Content Model**:
+  - **Layout fields**: The `posts` edit form is split into **Content** and **Settings** tabs. `title` and `slug` share a `row`, and the custom code fields sit in a collapsed **Advanced options** section.
+  - **Scalar fields**:
+    - `posts.tags`: `hasMany` text, listed below the article.
+    - `posts.postLayout`: `radio` with `standard`, `wide` and `minimal` page widths.
+    - `posts.embedCode`: HTML `code`, rendered in a sandboxed iframe because every signed-in author can write it.
+    - `posts.structuredData`: `json`, printed on the public page as JSON-LD.
+    - `authors.location`: `point`, linked to a map on the author page.
+  - **Polymorphic relationship**: `site-settings.featured` highlights a post or a page on the home page.
+  - **Join**: `authors.posts` lists the posts that point at the author, on the edit form and at `/[locale]/authors/[id]`.
 
 ## Prerequisites
 

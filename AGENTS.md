@@ -267,7 +267,7 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #470 `core: row-level constraints returned from collection access functions` (done)
   - [x] #471 `examples/next-blog: extensibility demo with e2e` (done)
 
-- [ ] **M13: Content model completeness** (tracking in #500)
+- [x] **M13: Content model completeness** (Done; tracking in #500)
   - [x] #501 `docs: ADR 0031 and API for json, radio, code, point and hasMany scalar fields` (done)
   - [x] #502 `docs: ADR 0032 and API for layout fields (tabs, row, collapsible)` (done)
   - [x] #503 `docs: ADR 0033 and API for polymorphic relationships and join fields` (done)
@@ -283,7 +283,8 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #513 `fields: implement the join field in core and both adapters` (done)
   - [x] #514 `admin: show join fields on the edit form` (done)
   - [x] #515 `cli: types and data-preserving migrations for the M13 fields` (done)
-  - [ ] #516 `examples/next-blog: content model demo with e2e`
+  - [x] #516 `examples/next-blog: content model demo with e2e` (done)
+  - [x] Fixes found on the way: #540 (done), #541 (done), #542 (done), #544 (done), #548 (done)
 
 Planned after M13, not yet broken into issues: **M14** DX and adoption (`create-lontar-app`, docs site, OpenAPI, typed client, more framework adapters), **M15** content operations (scheduled publish, trash, audit log, import/export, edit conflicts), **M16** auth and security (OAuth, 2FA, session management, security audit), **M17** media 2.0 (crop and focal point, image formats, presigned uploads, folders), **M18** runtimes and SQLite, **M19** v1.0 hardening. Each starts with a plan and its own tracking issue.
 

@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test, expect } from '@playwright/test'
+import { openTab } from './helpers'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -119,6 +120,8 @@ test.describe('Next.js Blog Authoring and Viewing Experience', () => {
     await expect(page.getByRole('heading', { name: 'Create Post' })).toBeVisible()
     await page.locator('input[name="title"]').fill(postTitle)
 
+    await openTab(page, 'Settings')
+
     // Select Author (single relationship). The search opens in a popover (#136).
     await page.locator('[data-testid="relationship-open-search"]').first().click()
     const authorSearchInput = page.locator('input[data-testid="relationship-search"]').first()
@@ -147,6 +150,7 @@ test.describe('Next.js Blog Authoring and Viewing Experience', () => {
     await expect(page.locator('[data-testid="upload-picker-selected"]')).toBeVisible()
 
     // Fill Rich Text Content
+    await openTab(page, 'Content')
     const richTextEditor = page.locator('.ProseMirror')
     await richTextEditor.click()
     await richTextEditor.fill(
