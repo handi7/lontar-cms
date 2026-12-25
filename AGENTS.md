@@ -286,7 +286,27 @@ approval on the `npm` environment. Don't run `pnpm publish` by hand; see `docs/r
   - [x] #516 `examples/next-blog: content model demo with e2e` (done)
   - [x] Fixes found on the way: #540 (done), #541 (done), #542 (done), #544 (done), #548 (done)
 
-Planned after M13, not yet broken into issues: **M14** DX and adoption (`create-lontar-app`, docs site, OpenAPI, typed client, more framework adapters), **M15** content operations (scheduled publish, trash, audit log, import/export, edit conflicts), **M16** auth and security (OAuth, 2FA, session management, security audit), **M17** media 2.0 (crop and focal point, image formats, presigned uploads, folders), **M18** runtimes and SQLite, **M19** v1.0 hardening. Each starts with a plan and its own tracking issue.
+- [ ] **M14: DX & adoption** (tracking in #518)
+  - [x] #551 `docs: ADR 0034 and API for the OpenAPI document` (done)
+  - [ ] #552 `docs: ADR 0035 and API for @lontar/client`
+  - [ ] #553 `docs: ADR 0036 and API for framework adapters`
+  - [ ] #554 `docs: ADR 0037 and API for create-lontar-app and lontar doctor`
+  - [ ] #555 `docs: ADR 0038 for the docs site`
+  - [ ] #556 `core: config errors name the failing path`
+  - [ ] #557 `cli: implement lontar doctor`
+  - [ ] #558 `core: generate the OpenAPI document for collections, globals and auth`
+  - [ ] #559 `core, cli: custom endpoints in the OpenAPI document and lontar generate:openapi`
+  - [ ] #560 `client: @lontar/client with typed reads and writes`
+  - [ ] #561 `client: publishing, versions, uploads, auth and custom endpoints`
+  - [ ] #562 `react-router: framework adapter`
+  - [ ] #563 `astro: framework adapter`
+  - [ ] #564 `create-lontar-app: scaffold a Next.js project`
+  - [ ] #565 `ci: check a scaffolded project on both databases`
+  - [ ] #566 `docs: set up the docs site`
+  - [ ] #567 `docs: move the README guides into the docs site`
+  - [ ] #568 `docs: API reference, ADR index and versions per release`
+
+Planned after M14, not yet broken into issues: **M15** content operations (scheduled publish, trash, audit log, import/export, edit conflicts), **M16** auth and security (OAuth, 2FA, session management, security audit), **M17** media 2.0 (crop and focal point, image formats, presigned uploads, folders), **M18** runtimes and SQLite, **M19** v1.0 hardening. Each starts with a plan and its own tracking issue.
 
 Update this section when a milestone or issue is done.
 
