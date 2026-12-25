@@ -1,5 +1,6 @@
 export { registerAdapterConformanceSuite } from './suite'
 export { registerRowAccessConformanceSuite } from './row-access-suite'
+export { registerLocalizedDraftsConformanceSuite } from './localized-drafts-suite'
 export { findDrizzleKitBin } from './drizzle-kit'
 export {
   postsCollection,
